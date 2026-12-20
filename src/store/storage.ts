@@ -78,7 +78,7 @@ export async function exportFullBackupArchiveZip(state: AppStateData): Promise<'
   const activeDocs = state.docs.filter((d) => !d.deletedAt);
   const manifest = {
     app: 'Markdown Pro',
-    version: '3.0.0',
+    version: __APP_VERSION__,
     exportedAt: new Date().toISOString(),
     docCount: activeDocs.length,
     folderCount: state.folders.length,

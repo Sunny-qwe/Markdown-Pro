@@ -38,7 +38,7 @@ export const SettingsScreen: React.FC = () => {
     { key: 'settings-writing', title: '写作设置', sub: '写作目标 · 统计趋势', icon: BarChart3, color: '#ec4899', bg: '#fce8f3' },
     { key: 'settings-advanced', title: '高级功能', sub: 'Mermaid · LaTeX · 安全', icon: Cpu, color: '#6366f1', bg: '#eceeff' },
     { key: 'settings-privacy', title: '隐私与安全', sub: '应用锁 · 备份恢复', icon: ShieldCheck, color: '#14b8a6', bg: '#e6f8f6' },
-    { key: 'settings-about', title: '关于应用', sub: '版本 v2.0 · 开源许可', icon: Info, color: '#64748b', bg: '#eef1f6' },
+    { key: 'settings-about', title: '关于应用', sub: `版本 v${__APP_VERSION__} · 开源许可`, icon: Info, color: '#64748b', bg: '#eef1f6' },
   ] as const;
 
   return (
@@ -691,7 +691,7 @@ export const SettingsGenericScreen: React.FC<{ section: string }> = ({ section }
         </div>
         <h3 style={{ margin: 0, fontSize: 22, fontWeight: 800 }}>Markdown Pro</h3>
         <p style={{ margin: '4px 0 18px', fontSize: 13, color: 'var(--mp-text-secondary)' }}>
-          版本 v2.0.0 · 本地优先 · 离线可用
+          版本 v{__APP_VERSION__} · 本地优先 · 离线可用
         </p>
         <div className="mp-setting-group" style={{ textAlign: 'left' }}>
           <div className="mp-setting-row"><span className="mp-setting-row-label">渲染内核</span><span>marked + KaTeX + Mermaid</span></div>

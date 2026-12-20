@@ -47,6 +47,22 @@ jobs:
           npm run build
           npx cap sync ios
 
+      - name: Sync iOS app version from package.json
+        id: appver
+        run: |
+          VER=$(node -p "require('./package.json').version")
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG_VER="${GITHUB_REF#refs/tags/v}"
+            if [[ "$TAG_VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              VER="$TAG_VER"
+            fi
+          fi
+          IFS='.' read -r MAJOR MINOR PATCH <<< "$VER"
+          BUILD_NUM=$(( 10#$MAJOR * 10000 + 10#$MINOR * 100 + 10#$PATCH ))
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "build=$BUILD_NUM" >> "$GITHUB_OUTPUT"
+          echo "Resolved iOS MARKETING_VERSION=$VER CURRENT_PROJECT_VERSION=$BUILD_NUM"
+
       - name: Patch Info.plist safety checks
         run: |
           PLIST="ios/App/App/Info.plist"
@@ -58,6 +74,8 @@ jobs:
       - name: Build unsigned iOS app bundle (device arm64)
         env:
           CONFIG: ${{ github.event.inputs.configuration || 'Release' }}
+          APP_VERSION: ${{ steps.appver.outputs.version }}
+          BUILD_NUMBER: ${{ steps.appver.outputs.build }}
         run: |
           cd ios/App
           xcodebuild \
@@ -67,13 +85,15 @@ jobs:
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
             -derivedDataPath build \
+            MARKETING_VERSION="$APP_VERSION" \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
             ONLY_ACTIVE_ARCH=NO \
             clean build
 
-      - name: Package unsigned IPA
+      - name: Verify Info.plist version and package unsigned IPA
         env:
           CONFIG: ${{ github.event.inputs.configuration || 'Release' }}
         run: |
@@ -82,6 +102,8 @@ jobs:
             echo "ERROR: App.app not found at $APP_PATH"
             exit 1
           fi
+          echo "Built App.app CFBundleShortVersionString=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP_PATH/Info.plist")"
+          echo "Built App.app CFBundleVersion=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP_PATH/Info.plist")"
           rm -rf Payload MarkdownPro-unsigned.ipa
           mkdir -p Payload
           cp -R "$APP_PATH" Payload/App.app

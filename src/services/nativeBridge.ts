@@ -222,3 +222,106 @@ export async function exportPdfOrPrint(
   }
   return 'print-dialog';
 }
+
+function decodeBase64ToBytes(raw: string): Uint8Array {
+  const comma = raw.indexOf(',');
+  const clean = (comma >= 0 ? raw.slice(comma + 1) : raw).replace(/\s+/g, '');
+  const binary = atob(clean);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+/**
+ * Safely extract a human-readable filename from a file:// or content:// URI,
+ * properly decoding URL-encoded UTF-8 Chinese characters (e.g. from WeChat / Files).
+ */
+export function extractFilenameFromFileUrl(fileUrl: string): string {
+  const withoutHash = fileUrl.split('#')[0] || fileUrl;
+  const withoutQuery = withoutHash.split('?')[0] || withoutHash;
+  const slashIdx = Math.max(withoutQuery.lastIndexOf('/'), withoutQuery.lastIndexOf('\\'));
+  const rawName = slashIdx >= 0 ? withoutQuery.slice(slashIdx + 1) : withoutQuery;
+  try {
+    return decodeURIComponent(rawName).trim() || '导入文档.md';
+  } catch {
+    return rawName.trim() || '导入文档.md';
+  }
+}
+
+/**
+ * Read raw bytes from an incoming iOS/Android file:// URL (e.g. WeChat "Open with Markdown Pro").
+ * Uses layered fallbacks to handle URL encoding, Documents/Inbox/, and Open-in-Place URLs.
+ */
+export async function readIncomingFileUrl(
+  fileUrl: string
+): Promise<{ filename: string; bytes: Uint8Array }> {
+  const filename = extractFilenameFromFileUrl(fileUrl);
+  const candidates: Array<{ path: string; directory?: Directory }> = [{ path: fileUrl }];
+
+  try {
+    const decoded = decodeURI(fileUrl);
+    if (decoded !== fileUrl) candidates.push({ path: decoded });
+  } catch {
+    // Ignore malformed URI sequence
+  }
+
+  // Handle paths inside the app sandbox Documents directory (e.g. Documents/Inbox/xxx.md)
+  for (const raw of [fileUrl, (() => { try { return decodeURI(fileUrl); } catch { return fileUrl; } })()]) {
+    const cleanPath = raw.split('#')[0].split('?')[0];
+    const marker = '/Documents/';
+    const idx = cleanPath.indexOf(marker);
+    if (idx >= 0) {
+      const rel = cleanPath.slice(idx + marker.length);
+      if (rel) {
+        candidates.push({ path: rel, directory: Directory.Documents });
+        try {
+          const decodedRel = decodeURIComponent(rel);
+          if (decodedRel !== rel) candidates.push({ path: decodedRel, directory: Directory.Documents });
+        } catch {
+          // Ignore
+        }
+      }
+    }
+  }
+
+  let lastErr: unknown = null;
+
+  for (const target of candidates) {
+    try {
+      const res = await Filesystem.readFile(
+        target.directory
+          ? { path: target.path, directory: target.directory }
+          : { path: target.path }
+      );
+      if (typeof res.data === 'string') {
+        return { filename, bytes: decodeBase64ToBytes(res.data) };
+      }
+      if (res.data instanceof Blob) {
+        return { filename, bytes: new Uint8Array(await res.data.arrayBuffer()) };
+      }
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+
+  // Final fallback: fetch via Capacitor's local file bridge URL
+  try {
+    const converted = Capacitor.convertFileSrc(fileUrl);
+    const resp = await fetch(converted);
+    if (resp.ok) {
+      const buf = await resp.arrayBuffer();
+      return { filename, bytes: new Uint8Array(buf) };
+    }
+    lastErr = new Error(`HTTP ${resp.status}`);
+  } catch (err) {
+    lastErr = err;
+  }
+
+  throw new Error(
+    lastErr instanceof Error && lastErr.message
+      ? `无法读取文件「${filename}」：${lastErr.message}`
+      : `无法读取文件「${filename}」`
+  );
+}

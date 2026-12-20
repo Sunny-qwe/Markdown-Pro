@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { Plus } from 'lucide-react';
 import { Capacitor } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
@@ -59,22 +59,56 @@ const AppContent: React.FC = () => {
     openOrCreateDailyNote,
     markDocSaved,
     handleDeepLinkUrl,
+    importIncomingFileUrl,
     effectiveDark,
     toast,
     lightboxUrl,
     setLightboxUrl,
   } = useApp();
 
-  // V7.0 Native iOS URL Scheme (markdownpro://) listener
+  const lastIncomingUrlRef = useRef<{ url: string; ts: number } | null>(null);
+
+  // V7.0 / V8.0.2 Native iOS URL Scheme (markdownpro://) & external file:// import listener (WeChat / Files / Mail)
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return;
+    const handleIncoming = (url: string | undefined) => {
+      const cleaned = (url || '').trim();
+      if (!cleaned) return;
+      const now = Date.now();
+      if (
+        lastIncomingUrlRef.current &&
+        lastIncomingUrlRef.current.url === cleaned &&
+        now - lastIncomingUrlRef.current.ts < 3000
+      ) {
+        return;
+      }
+      lastIncomingUrlRef.current = { url: cleaned, ts: now };
+
+      const lower = cleaned.toLowerCase();
+      if (lower.startsWith('file:') || lower.startsWith('content:')) {
+        void importIncomingFileUrl(cleaned);
+      } else {
+        handleDeepLinkUrl(cleaned);
+      }
+    };
+
+    // Handle cold-launch URL (when Markdown Pro was not running yet)
+    void CapApp.getLaunchUrl()
+      .then((res) => {
+        if (res?.url) handleIncoming(res.url);
+      })
+      .catch(() => {
+        // Ignore
+      });
+
+    // Handle warm-launch / switch-from-WeChat URL
     const listener = CapApp.addListener('appUrlOpen', ({ url }) => {
-      if (url) handleDeepLinkUrl(url);
+      handleIncoming(url);
     });
     return () => {
       void listener.then((h) => h.remove());
     };
-  }, [handleDeepLinkUrl]);
+  }, [handleDeepLinkUrl, importIncomingFileUrl]);
 
   // V7.0 Global External Keyboard Shortcuts
   useEffect(() => {

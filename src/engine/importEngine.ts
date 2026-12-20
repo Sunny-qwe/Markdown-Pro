@@ -39,6 +39,27 @@ export interface StagedImportPlan {
   securityWarnings: string[];
 }
 
+/**
+ * Decode text bytes cleanly: strips UTF-8 BOM, prefers strict UTF-8,
+ * and falls back to GB18030 for legacy Windows GBK Chinese .md / .txt files.
+ */
+export function decodeTextSmart(input: ArrayBuffer | Uint8Array): string {
+  const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
+  const sliced =
+    bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf
+      ? bytes.subarray(3)
+      : bytes;
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(sliced);
+  } catch {
+    try {
+      return new TextDecoder('gb18030').decode(sliced);
+    } catch {
+      return new TextDecoder('utf-8').decode(sliced);
+    }
+  }
+}
+
 function getExt(name: string): string {
   const idx = name.lastIndexOf('.');
   return idx >= 0 ? name.slice(idx + 1).toLowerCase() : '';
@@ -309,9 +330,9 @@ async function stageSingleEntry(
   try {
     const buffer = await getBuffer();
     if (kind === 'markdown' || kind === 'text') {
-      item.convertedContent = new TextDecoder('utf-8').decode(buffer);
+      item.convertedContent = decodeTextSmart(buffer);
     } else if (kind === 'html') {
-      const html = new TextDecoder('utf-8').decode(buffer);
+      const html = decodeTextSmart(buffer);
       item.convertedContent = htmlToMarkdown(html);
       item.warning = '已自动清理 HTML 标签并转换为 Markdown';
     } else if (kind === 'docx') {
@@ -319,7 +340,7 @@ async function stageSingleEntry(
       item.convertedContent = res.md;
       item.warning = res.warning;
     } else if (kind === 'rtf') {
-      const raw = new TextDecoder('utf-8').decode(buffer);
+      const raw = decodeTextSmart(buffer);
       item.convertedContent = rtfToMarkdown(raw);
       item.warning = '已将 RTF 控制符转换为纯文本 Markdown';
     } else if (kind === 'pdf') {
@@ -329,7 +350,7 @@ async function stageSingleEntry(
     } else if (kind === 'image') {
       item.imageDataUrl = arrayBufferToDataUrl(buffer, ext);
     } else if (kind === 'theme') {
-      const text = new TextDecoder('utf-8').decode(buffer);
+      const text = decodeTextSmart(buffer);
       item.theme = analyzeAndConvertTyporaCss(text, filename, 'css', [filename]);
     }
   } catch (err) {

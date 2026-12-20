@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   AIConversationMessage,
   AIPromptTemplate,
@@ -30,8 +30,11 @@ import {
   buildImportedAttachment,
   buildImportedDoc,
   buildImportedFolder,
+  decodeTextSmart,
+  htmlToMarkdown,
   makeUniqueDocTitle,
   repairRelativeImagePaths,
+  stageFilesForImport,
   StagedImportPlan,
 } from '../engine/importEngine';
 import { toggleTaskCheckboxInMarkdown } from '../engine/markdownEngine';
@@ -64,6 +67,7 @@ import { loadAppState, resetAppState, saveAppState } from '../store/storage';
 import { countWords, uid } from '../utils/format';
 import {
   initNativeEnvironment,
+  readIncomingFileUrl,
   syncAllDocsToNativeDocuments,
   updateNativeStatusBar,
   writeDocToNativeDocuments,
@@ -162,6 +166,7 @@ interface AppContextValue {
   deleteAIPromptTemplate: (id: string) => void;
   captureToInbox: (opts: { text?: string; url?: string; title?: string; source?: string }) => DocumentItem;
   handleDeepLinkUrl: (rawUrl: string) => boolean;
+  importIncomingFileUrl: (fileUrl: string) => Promise<boolean>;
   addAutomationRule: (rule: Omit<AutomationRule, 'id' | 'createdAt'>) => void;
   updateAutomationRule: (id: string, patch: Partial<AutomationRule>) => void;
   deleteAutomationRule: (id: string) => void;
@@ -195,6 +200,8 @@ const FOLDER_COLORS: Record<FolderItem['icon'], string> = {
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [state, setState] = useState<AppStateData>(() => loadAppState());
+  const stateRef = useRef(state);
+  stateRef.current = state;
   const [stack, setStack] = useState<RouteEntry[]>([{ name: 'files' }]);
   const [activeTab, setActiveTab] = useState<TabId>('files');
   const [activeDocId, setActiveDocId] = useState<string>('doc-guide');
@@ -1478,6 +1485,125 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [state.docs, createDoc, openDoc, captureToInbox, openOrCreateDailyNote, showToast]
   );
 
+  const importIncomingFileUrl = useCallback(
+    async (fileUrl: string): Promise<boolean> => {
+      try {
+        const { filename, bytes } = await readIncomingFileUrl(fileUrl);
+        const dotIdx = filename.lastIndexOf('.');
+        const ext = dotIdx >= 0 ? filename.slice(dotIdx + 1).toLowerCase() : '';
+        const baseTitle = (dotIdx > 0 ? filename.slice(0, dotIdx) : filename).trim() || '导入文档';
+
+        const isMarkdown = ['md', 'markdown', 'mdown', 'mkd', 'txt'].includes(ext);
+        const isHtml = ext === 'html' || ext === 'htm';
+        const isThemeCss = ['css', 'toml'].includes(ext);
+        const isArchiveOrDoc = ['zip', 'typora-theme', 'docx', 'rtf', 'pdf'].includes(ext);
+
+        // Allow opening extensionless or unknown small plain-text files sent from WeChat/Files
+        const looksLikeText =
+          !isMarkdown &&
+          !isHtml &&
+          !isThemeCss &&
+          !isArchiveOrDoc &&
+          bytes.length <= 2 * 1024 * 1024 &&
+          !bytes.subarray(0, Math.min(2048, bytes.length)).includes(0);
+
+        if (isMarkdown || isHtml || looksLikeText) {
+          const rawText = decodeTextSmart(bytes);
+          const content = isHtml ? htmlToMarkdown(rawText) : rawText;
+          const format: DocumentItem['format'] = ext === 'txt' ? 'txt' : 'md';
+          const currentState = stateRef.current;
+          const existingTitles = new Set(
+            currentState.docs.filter((d) => !d.deletedAt).map((d) => d.title.toLowerCase())
+          );
+          const finalTitle = makeUniqueDocTitle(baseTitle, existingTitles);
+          const doc = buildImportedDoc(
+            finalTitle,
+            content,
+            format,
+            currentState.settings.defaultFolderId,
+            currentState.activeVaultId || 'vault-life'
+          );
+          const history: ImportHistoryEntry = {
+            id: uid('hist'),
+            timestamp: Date.now(),
+            source: 'files',
+            targetVaultId: currentState.activeVaultId || 'vault-life',
+            targetFolderId: currentState.settings.defaultFolderId,
+            strategy: 'keep-both',
+            totalCount: 1,
+            successCount: 1,
+            skippedCount: 0,
+            failedCount: 0,
+            errors: isHtml ? [`${filename}：已自动从 HTML 转为 Markdown`] : [],
+            importedDocTitles: [finalTitle],
+          };
+          const task = buildTaskRecord(`外部文件导入：${finalTitle}`, '系统打开', 'success', filename);
+          setState((prev) => ({
+            ...prev,
+            docs: [doc, ...prev.docs],
+            importHistory: [history, ...prev.importHistory].slice(0, 40),
+            automationTasks: [task, ...prev.automationTasks.slice(0, 79)],
+          }));
+          void writeDocToNativeDocuments(doc.title, doc.format, doc.content);
+          setActiveTab('files');
+          setActiveDocId(doc.id);
+          setEditorMode('preview');
+          setStack([{ name: 'files' }, { name: 'editor', params: { docId: doc.id } }]);
+          showToast(`已导入「${doc.title}」`);
+          return true;
+        }
+
+        if (isThemeCss || isArchiveOrDoc) {
+          const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+          const fileObj = new File([buf], filename);
+          const currentState = stateRef.current;
+          const plan = await stageFilesForImport([fileObj], currentState.docs);
+          const hist = commitImportPlan(
+            plan,
+            'keep-both',
+            currentState.activeVaultId || 'vault-life',
+            currentState.settings.defaultFolderId
+          );
+          const task = buildTaskRecord(
+            `外部文件导入：${filename}`,
+            '系统打开',
+            hist.failedCount === 0 ? 'success' : 'failed',
+            `成功 ${hist.successCount}，跳过 ${hist.skippedCount}，失败 ${hist.failedCount}`
+          );
+          setState((prev) => ({
+            ...prev,
+            automationTasks: [task, ...prev.automationTasks.slice(0, 79)],
+          }));
+          if (isThemeCss || ext === 'typora-theme') {
+            setStack([{ name: 'settings' }, { name: 'theme-center' }]);
+          } else {
+            setActiveTab('files');
+            setStack([{ name: 'files' }]);
+          }
+          return hist.successCount > 0;
+        }
+
+        showToast(`暂不支持直接打开 .${ext || '未知'} 格式`);
+        const task = buildTaskRecord(`外部文件跳过：${filename}`, '系统打开', 'failed', `不支持的格式 .${ext || '未知'}`);
+        setState((prev) => ({
+          ...prev,
+          automationTasks: [task, ...prev.automationTasks.slice(0, 79)],
+        }));
+        return false;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '读取外部文件失败';
+        const task = buildTaskRecord('外部文件导入失败', '系统打开', 'failed', msg);
+        setState((prev) => ({
+          ...prev,
+          automationTasks: [task, ...prev.automationTasks.slice(0, 79)],
+        }));
+        showToast(`导入失败：${msg}`);
+        return false;
+      }
+    },
+    [commitImportPlan, showToast]
+  );
+
   const addAutomationRule = useCallback((rule: Omit<AutomationRule, 'id' | 'createdAt'>) => {
     setState((prev) => ({
       ...prev,
@@ -1715,6 +1841,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     deleteAIPromptTemplate,
     captureToInbox,
     handleDeepLinkUrl,
+    importIncomingFileUrl,
     addAutomationRule,
     updateAutomationRule,
     deleteAutomationRule,

@@ -322,6 +322,10 @@ export interface AppSettings {
   // V7.0 Automation Settings
   automationEnabled: boolean;
   spotlightPrivacyHideBody: boolean;
+  // V8.0 Sync Settings
+  deviceName: string;
+  syncPaused: boolean;
+  syncIncludeTrash: boolean;
   syncProvider: 'local' | 'icloud' | 'webdav';
   webdavUrl: string;
   webdavUser: string;
@@ -409,6 +413,46 @@ export interface AutomationTask {
   createdAt: number;
 }
 
+export interface SyncManifestDocEntry {
+  id: string;
+  title: string;
+  format: DocumentItem['format'];
+  hash: string;
+  updatedAt: number;
+  deletedAt: number | null;
+  vaultId: string;
+  folderId: string | null;
+  tags: string[];
+  aliases?: string[];
+  deviceId: string;
+  deviceName: string;
+}
+
+export interface SyncManifest {
+  schemaVersion: number;
+  updatedAt: number;
+  deviceId: string;
+  deviceName: string;
+  docs: Record<string, SyncManifestDocEntry>;
+}
+
+export interface SyncConflictItem {
+  id: string;
+  docId: string;
+  title: string;
+  kind: 'modify-vs-modify' | 'delete-vs-modify';
+  localUpdatedAt: number;
+  localDeviceName: string;
+  localContent: string;
+  localDeleted: boolean;
+  remoteUpdatedAt: number;
+  remoteDeviceName: string;
+  remoteContent: string;
+  remoteDeleted: boolean;
+  remoteHash: string;
+  detectedAt: number;
+}
+
 export interface AppStateData {
   docs: DocumentItem[];
   folders: FolderItem[];
@@ -441,4 +485,8 @@ export interface AppStateData {
   // V7.0 Automation & System Integration
   automationRules: AutomationRule[];
   automationTasks: AutomationTask[];
+  // V8.0 Offline-First Sync & Conflicts
+  syncBaseHashes: Record<string, string>;
+  syncConflicts: SyncConflictItem[];
+  preRestoreSnapshotJson?: string;
 }

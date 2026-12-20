@@ -22,6 +22,7 @@ import {
   RouteEntry,
   RouteName,
   SavedSearchItem,
+  SyncConflictItem,
   TabId,
   VaultItem,
 } from '../types';
@@ -46,6 +47,19 @@ import {
   formatCapturedMarkdown,
   parseDeepLink,
 } from '../engine/automationEngine';
+import {
+  buildLocalManifest,
+  computeContentHash,
+  downloadRemoteDoc,
+  fetchRemoteManifest,
+  getOrCreateDeviceId,
+  getWebDavPassword,
+  isValidWebDavUrl,
+  planThreeWaySync,
+  redactSyncSecret,
+  uploadRemoteDoc,
+  uploadRemoteManifest,
+} from '../engine/syncEngine';
 import { loadAppState, resetAppState, saveAppState } from '../store/storage';
 import { countWords, uid } from '../utils/format';
 import {
@@ -153,6 +167,11 @@ interface AppContextValue {
   deleteAutomationRule: (id: string) => void;
   runAutomationRuleNow: (ruleId: string) => void;
   clearAutomationTasks: () => void;
+  // V8.0 WebDAV Sync & Conflict Actions
+  performWebDavSync: () => Promise<void>;
+  resolveSyncConflict: (conflictId: string, strategy: 'local' | 'remote' | 'both') => void;
+  rollbackPreRestoreSnapshot: () => void;
+  clearSyncLogs: () => void;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -490,9 +509,235 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [state.docs, state.settings.syncProvider, state.settings.webdavUrl, showToast]);
 
   const replaceFullState = useCallback((next: AppStateData) => {
-    setState(next);
-    showToast('已恢复备份数据');
+    setState((prev) => ({
+      ...next,
+      preRestoreSnapshotJson: JSON.stringify(prev),
+    }));
+    showToast('已恢复备份数据（恢复前快照已保存，可随时回滚）');
   }, [showToast]);
+
+  const rollbackPreRestoreSnapshot = useCallback(() => {
+    if (!state.preRestoreSnapshotJson) {
+      showToast('暂无可回滚的恢复前快照');
+      return;
+    }
+    try {
+      const restored = JSON.parse(state.preRestoreSnapshotJson) as AppStateData;
+      setState(restored);
+      showToast('已回滚至恢复前状态');
+    } catch {
+      showToast('快照读取失败');
+    }
+  }, [state.preRestoreSnapshotJson, showToast]);
+
+  const clearSyncLogs = useCallback(() => {
+    setState((prev) => ({ ...prev, syncLogs: [] }));
+    showToast('已清空同步日志');
+  }, [showToast]);
+
+  // ---- V8.0 Real WebDAV 3-Way Offline-First Sync ----
+  const performWebDavSync = useCallback(async () => {
+    if (state.settings.syncPaused) {
+      showToast('同步已暂停，请先恢复同步');
+      return;
+    }
+    if (state.settings.syncProvider !== 'webdav') {
+      triggerSync();
+      return;
+    }
+    const url = state.settings.webdavUrl;
+    const username = state.settings.webdavUser;
+    const password = getWebDavPassword();
+    if (!isValidWebDavUrl(url)) {
+      showToast('请先填写有效的 WebDAV 服务器地址');
+      return;
+    }
+
+    const cfg = { url, username, password };
+    const deviceId = getOrCreateDeviceId();
+    const deviceName = state.settings.deviceName || '我的设备';
+
+    try {
+      const remoteManifest = await fetchRemoteManifest(cfg);
+      const docsToSync = state.settings.syncIncludeTrash
+        ? state.docs
+        : state.docs.filter((d) => !d.deletedAt);
+
+      const plan = planThreeWaySync(
+        docsToSync,
+        remoteManifest,
+        state.syncBaseHashes,
+        deviceId,
+        deviceName
+      );
+
+      let uploaded = 0;
+      let downloaded = 0;
+      const nextDocs = [...state.docs];
+      const nextBaseHashes = { ...state.syncBaseHashes };
+      const newConflicts: SyncConflictItem[] = [];
+
+      // 1. Upload local changes
+      for (const entry of plan.toUpload) {
+        const localDoc = nextDocs.find((d) => d.id === entry.id);
+        if (!localDoc) continue;
+        await uploadRemoteDoc(cfg, localDoc);
+        nextBaseHashes[localDoc.id] = entry.hash;
+        uploaded += 1;
+      }
+
+      // 2. Download remote changes
+      for (const entry of plan.toDownload) {
+        const rDoc = await downloadRemoteDoc(cfg, entry.id);
+        const idx = nextDocs.findIndex((d) => d.id === entry.id);
+        const normalized: DocumentItem = {
+          id: rDoc.id,
+          title: rDoc.title || entry.title,
+          content: rDoc.content || '',
+          format: rDoc.format || entry.format || 'md',
+          tags: rDoc.tags || entry.tags || [],
+          aliases: rDoc.aliases || entry.aliases,
+          vaultId: rDoc.vaultId || entry.vaultId || 'vault-tech',
+          folderId: rDoc.folderId ?? entry.folderId ?? null,
+          starred: idx >= 0 ? nextDocs[idx].starred : false,
+          createdAt: idx >= 0 ? nextDocs[idx].createdAt : entry.updatedAt,
+          updatedAt: rDoc.updatedAt || entry.updatedAt,
+          openedAt: idx >= 0 ? nextDocs[idx].openedAt : entry.updatedAt,
+          deletedAt: rDoc.deletedAt ?? entry.deletedAt ?? null,
+          wordCount: countWords(rDoc.content || ''),
+          sizeBytes: Math.max(512, new Blob([rDoc.content || '']).size),
+        };
+        if (idx >= 0) nextDocs[idx] = normalized;
+        else nextDocs.unshift(normalized);
+        void writeDocToNativeDocuments(normalized.title, normalized.format, normalized.content);
+        nextBaseHashes[normalized.id] = computeContentHash(`${normalized.title}\n---\n${normalized.content}`);
+        downloaded += 1;
+      }
+
+      // 3. Apply remote tombstones (only when local had NO un-synced edits!)
+      for (const id of plan.tombstonesToApply) {
+        const idx = nextDocs.findIndex((d) => d.id === id);
+        if (idx >= 0 && !nextDocs[idx].deletedAt) {
+          nextDocs[idx] = { ...nextDocs[idx], deletedAt: Date.now() };
+          nextBaseHashes[id] = computeContentHash(`${nextDocs[idx].title}\n---\n${nextDocs[idx].content}`);
+        }
+      }
+
+      // 4. Hydrate conflicts with real remote contents for Diff preview — NEVER overwrite!
+      for (const conf of plan.conflicts) {
+        const localDoc = nextDocs.find((d) => d.id === conf.docId);
+        let rContent = '';
+        try {
+          const rDoc = await downloadRemoteDoc(cfg, conf.docId);
+          rContent = rDoc.content || '';
+        } catch {
+          rContent = '（无法拉取远端正文，请检查网络）';
+        }
+        newConflicts.push({
+          ...conf,
+          localContent: localDoc?.content || '',
+          remoteContent: rContent,
+        });
+      }
+
+      // 5. Push merged manifest (excluding conflicted docs so remote stays untouched for them!)
+      const finalManifest = buildLocalManifest(nextDocs, deviceId, deviceName);
+      if (remoteManifest) {
+        for (const c of newConflicts) {
+          if (remoteManifest.docs[c.docId]) {
+            finalManifest.docs[c.docId] = remoteManifest.docs[c.docId];
+          }
+        }
+      }
+      await uploadRemoteManifest(cfg, finalManifest);
+
+      const summary = `WebDAV 同步完成：上传 ${uploaded} · 下载 ${downloaded} · 冲突 ${newConflicts.length}`;
+      setState((prev) => ({
+        ...prev,
+        docs: nextDocs,
+        syncBaseHashes: nextBaseHashes,
+        syncConflicts: newConflicts,
+        settings: { ...prev.settings, lastSyncedAt: Date.now() },
+        syncLogs: [
+          {
+            id: uid('sync'),
+            timestamp: Date.now(),
+            provider: 'webdav',
+            status: newConflicts.length > 0 ? 'warning' : 'success',
+            message: summary,
+          },
+          ...prev.syncLogs.slice(0, 29),
+        ],
+      }));
+      showToast(summary);
+    } catch (err) {
+      const msg = redactSyncSecret(err instanceof Error ? err.message : '同步失败', password);
+      setState((prev) => ({
+        ...prev,
+        syncLogs: [
+          { id: uid('sync'), timestamp: Date.now(), provider: 'webdav', status: 'error', message: msg },
+          ...prev.syncLogs.slice(0, 29),
+        ],
+      }));
+      showToast(msg);
+    }
+  }, [state, triggerSync, showToast]);
+
+  const resolveSyncConflict = useCallback(
+    (conflictId: string, strategy: 'local' | 'remote' | 'both') => {
+      const conf = state.syncConflicts.find((c) => c.id === conflictId);
+      if (!conf) return;
+
+      setState((prev) => {
+        const nextDocs = [...prev.docs];
+        const idx = nextDocs.findIndex((d) => d.id === conf.docId);
+        const nextBase = { ...prev.syncBaseHashes };
+
+        if (strategy === 'remote' && idx >= 0) {
+          nextDocs[idx] = {
+            ...nextDocs[idx],
+            content: conf.remoteContent,
+            deletedAt: conf.remoteDeleted ? Date.now() : null,
+            wordCount: countWords(conf.remoteContent),
+            updatedAt: Date.now(),
+          };
+          nextBase[conf.docId] = conf.remoteHash;
+        } else if (strategy === 'local' && idx >= 0) {
+          // Force local baseline forward so next sync uploads local
+          delete nextBase[conf.docId];
+        } else if (strategy === 'both') {
+          // Default safe strategy: KEEP BOTH copies!
+          const copyDoc: DocumentItem = {
+            id: uid('doc_conf'),
+            title: `${conf.title}（远端冲突副本）`,
+            content: conf.remoteContent,
+            folderId: idx >= 0 ? nextDocs[idx].folderId : null,
+            vaultId: idx >= 0 ? nextDocs[idx].vaultId : 'vault-tech',
+            tags: ['冲突副本'],
+            starred: false,
+            format: 'md',
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+            openedAt: Date.now(),
+            deletedAt: null,
+            wordCount: countWords(conf.remoteContent),
+            sizeBytes: Math.max(512, new Blob([conf.remoteContent]).size),
+          };
+          nextDocs.unshift(copyDoc);
+          delete nextBase[conf.docId];
+        }
+
+        return {
+          ...prev,
+          docs: nextDocs,
+          syncBaseHashes: nextBase,
+          syncConflicts: prev.syncConflicts.filter((c) => c.id !== conflictId),
+        };
+      });
+      showToast(strategy === 'both' ? '已保留双方版本，生成冲突副本' : strategy === 'remote' ? '已采纳远端版本' : '已保留本地版本');
+    },
+    [state.syncConflicts, showToast]
+  );
 
   const resetAll = useCallback(() => {
     setState(resetAppState());
@@ -1475,6 +1720,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     deleteAutomationRule,
     runAutomationRuleNow,
     clearAutomationTasks,
+    performWebDavSync,
+    resolveSyncConflict,
+    rollbackPreRestoreSnapshot,
+    clearSyncLogs,
   };
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

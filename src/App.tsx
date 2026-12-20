@@ -41,6 +41,7 @@ import {
 import { DailyNotesScreen } from './screens/DailyNotesScreen';
 import { AIScreen } from './screens/AIScreen';
 import { AutomationScreen } from './screens/AutomationScreen';
+import { SyncCenterScreen } from './screens/SyncCenterScreen';
 
 const ROOT_TAB_ROUTES = new Set(['files', 'favorites', 'vaults', 'search', 'settings']);
 
@@ -147,7 +148,7 @@ const AppContent: React.FC = () => {
       case 'settings':
         return <SettingsScreen />;
       case 'settings-sync':
-        return <SettingsSyncScreen />;
+        return <SyncCenterScreen />;
       case 'settings-appearance':
         return <SettingsAppearanceScreen />;
       case 'settings-editor':

@@ -30,6 +30,9 @@ export function loadAppState(): AppStateData {
       aiUsageLogs: parsed.aiUsageLogs || [],
       automationRules: parsed.automationRules || INITIAL_STATE.automationRules,
       automationTasks: parsed.automationTasks || [],
+      syncBaseHashes: parsed.syncBaseHashes || {},
+      syncConflicts: parsed.syncConflicts || [],
+      preRestoreSnapshotJson: parsed.preRestoreSnapshotJson,
       settings: {
         ...INITIAL_STATE.settings,
         ...(parsed.settings || {}),

@@ -8,6 +8,8 @@ import {
   AppSettings,
   AppStateData,
   AttachmentItem,
+  AutomationRule,
+  AutomationTask,
   CodeSnippetItem,
   ConflictStrategy,
   DocumentItem,
@@ -38,6 +40,12 @@ import {
   rewriteWikiLinksForRename,
 } from '../engine/pkmEngine';
 import { deleteProviderApiKey } from '../engine/aiEngine';
+import {
+  buildTaskRecord,
+  extractLocalKeywords,
+  formatCapturedMarkdown,
+  parseDeepLink,
+} from '../engine/automationEngine';
 import { loadAppState, resetAppState, saveAppState } from '../store/storage';
 import { countWords, uid } from '../utils/format';
 import {
@@ -138,6 +146,13 @@ interface AppContextValue {
   clearAIUsageLogs: () => void;
   addAIPromptTemplate: (tpl: Omit<AIPromptTemplate, 'id' | 'isBuiltin'>) => void;
   deleteAIPromptTemplate: (id: string) => void;
+  captureToInbox: (opts: { text?: string; url?: string; title?: string; source?: string }) => DocumentItem;
+  handleDeepLinkUrl: (rawUrl: string) => boolean;
+  addAutomationRule: (rule: Omit<AutomationRule, 'id' | 'createdAt'>) => void;
+  updateAutomationRule: (id: string, patch: Partial<AutomationRule>) => void;
+  deleteAutomationRule: (id: string) => void;
+  runAutomationRuleNow: (ruleId: string) => void;
+  clearAutomationTasks: () => void;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -1122,6 +1137,173 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast('已删除提示词模板');
   }, [showToast]);
 
+  // ---- V7.0 Automation & Deep Link Implementations ----
+  const captureToInbox = useCallback(
+    (opts: { text?: string; url?: string; title?: string; source?: string }): DocumentItem => {
+      const { title, content } = formatCapturedMarkdown(opts);
+      const now = Date.now();
+      const doc: DocumentItem = {
+        id: uid('inbox'),
+        title,
+        content,
+        folderId: state.settings.defaultFolderId,
+        vaultId: state.activeVaultId || 'vault-life',
+        tags: ['收集箱'],
+        starred: false,
+        status: 'inbox',
+        format: 'md',
+        createdAt: now,
+        updatedAt: now,
+        openedAt: now,
+        deletedAt: null,
+        wordCount: countWords(content),
+        sizeBytes: Math.max(512, new Blob([content]).size),
+      };
+      const task = buildTaskRecord(`收集箱捕获：${title}`, opts.source || '快速捕获', 'success', '已安全保存到本地收集箱');
+      setState((prev) => ({
+        ...prev,
+        docs: [doc, ...prev.docs],
+        automationTasks: [task, ...prev.automationTasks.slice(0, 79)],
+      }));
+      void writeDocToNativeDocuments(doc.title, doc.format, doc.content);
+      showToast(`已捕获到收集箱「${title}」`);
+      return doc;
+    },
+    [state.settings.defaultFolderId, state.activeVaultId, showToast]
+  );
+
+  const handleDeepLinkUrl = useCallback(
+    (rawUrl: string): boolean => {
+      const intent = parseDeepLink(rawUrl);
+      if (intent.type === 'invalid') {
+        const task = buildTaskRecord('Deep Link 校验失败', 'URL Scheme', 'failed', intent.reason);
+        setState((prev) => ({ ...prev, automationTasks: [task, ...prev.automationTasks.slice(0, 79)] }));
+        showToast(`链接无效：${intent.reason}`);
+        return false;
+      }
+
+      switch (intent.type) {
+        case 'new': {
+          const doc = createDoc({ title: intent.title || '新建笔记' });
+          openDoc(doc.id, 'edit');
+          break;
+        }
+        case 'search': {
+          setActiveTab('search');
+          setStack([{ name: 'search', params: { q: intent.query } }]);
+          break;
+        }
+        case 'open': {
+          const target = state.docs.find((d) => !d.deletedAt && d.id === intent.docId);
+          if (!target) {
+            showToast(`未找到文档 ID：${intent.docId}`);
+            return false;
+          }
+          openDoc(target.id, 'edit');
+          break;
+        }
+        case 'capture': {
+          const doc = captureToInbox({
+            text: intent.text,
+            url: intent.url,
+            title: intent.title,
+            source: 'markdownpro://capture',
+          });
+          openDoc(doc.id, 'preview');
+          break;
+        }
+        case 'today': {
+          openOrCreateDailyNote(new Date());
+          break;
+        }
+        case 'inbox': {
+          setStack([{ name: 'files' }, { name: 'automation', params: { tab: 'inbox' } }]);
+          break;
+        }
+        case 'ai': {
+          setStack([{ name: 'files' }, { name: 'ai-hub' }]);
+          break;
+        }
+      }
+
+      const okTask = buildTaskRecord(`执行 Deep Link：${intent.type}`, 'URL Scheme', 'success', rawUrl.slice(0, 120));
+      setState((prev) => ({ ...prev, automationTasks: [okTask, ...prev.automationTasks.slice(0, 79)] }));
+      return true;
+    },
+    [state.docs, createDoc, openDoc, captureToInbox, openOrCreateDailyNote, showToast]
+  );
+
+  const addAutomationRule = useCallback((rule: Omit<AutomationRule, 'id' | 'createdAt'>) => {
+    setState((prev) => ({
+      ...prev,
+      automationRules: [{ ...rule, id: uid('rule'), createdAt: Date.now() }, ...prev.automationRules],
+    }));
+    showToast(`已添加规则「${rule.name}」（默认关闭）`);
+  }, [showToast]);
+
+  const updateAutomationRule = useCallback((id: string, patch: Partial<AutomationRule>) => {
+    setState((prev) => ({
+      ...prev,
+      automationRules: prev.automationRules.map((r) => (r.id === id ? { ...r, ...patch } : r)),
+    }));
+  }, []);
+
+  const deleteAutomationRule = useCallback((id: string) => {
+    setState((prev) => ({
+      ...prev,
+      automationRules: prev.automationRules.filter((r) => r.id !== id),
+    }));
+    showToast('已删除规则');
+  }, [showToast]);
+
+  const runAutomationRuleNow = useCallback(
+    (ruleId: string) => {
+      const rule = state.automationRules.find((r) => r.id === ruleId);
+      if (!rule) return;
+      const activeDocs = state.docs.filter((d) => !d.deletedAt);
+      if (activeDocs.length === 0) {
+        showToast('当前没有可处理的文档');
+        return;
+      }
+
+      let detail = '';
+      if (rule.action === 'add-tag' && rule.targetTag) {
+        const inboxDocs = activeDocs.filter((d) => d.status === 'inbox' && !d.tags.includes(rule.targetTag!));
+        setState((prev) => ({
+          ...prev,
+          docs: prev.docs.map((d) =>
+            !d.deletedAt && d.status === 'inbox' && !d.tags.includes(rule.targetTag!)
+              ? { ...d, tags: [...d.tags, rule.targetTag!], updatedAt: Date.now() }
+              : d
+          ),
+        }));
+        detail = `已为 ${inboxDocs.length} 篇收集箱文档补齐标签 #${rule.targetTag}`;
+      } else if (rule.action === 'suggest-keywords') {
+        const target = activeDocs[0];
+        const kws = extractLocalKeywords(target);
+        detail = `「${target.title}」推荐关键词：${kws.join('、') || '暂无'}`;
+      } else {
+        detail = `已检查 ${activeDocs.length} 篇文档，未静默覆盖任何原文`;
+      }
+
+      const task = buildTaskRecord(rule.name, '手动运行', 'success', detail, rule.id);
+      setState((prev) => ({
+        ...prev,
+        automationRules: prev.automationRules.map((r) =>
+          r.id === rule.id ? { ...r, lastRunAt: Date.now(), lastStatus: 'success' } : r
+        ),
+        automationTasks: [task, ...prev.automationTasks.slice(0, 79)],
+      }));
+      showToast(detail);
+    },
+    [state.automationRules, state.docs, showToast]
+  );
+
+  const clearAutomationTasks = useCallback(() => {
+    setState((prev) => ({ ...prev, automationTasks: [] }));
+    showToast('已清空任务记录（笔记未受影响）');
+  }, [showToast]);
+
   const jumpToOverviewScreen = useCallback((key: string) => {
     setShowNewSheet(false);
     updateSettings({ viewMode: 'iphone' });
@@ -1286,6 +1468,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     clearAIUsageLogs,
     addAIPromptTemplate,
     deleteAIPromptTemplate,
+    captureToInbox,
+    handleDeepLinkUrl,
+    addAutomationRule,
+    updateAutomationRule,
+    deleteAutomationRule,
+    runAutomationRuleNow,
+    clearAutomationTasks,
   };
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

@@ -13,6 +13,7 @@ export type RouteName =
   | 'storage-manager'
   | 'daily-notes'
   | 'ai-hub'
+  | 'automation'
   | 'annotations'
   | 'editor'
   | 'favorites'
@@ -318,6 +319,9 @@ export interface AppSettings {
   saveAIConversations: boolean;
   saveAIUsageLogs: boolean;
   activeAIProviderId: string | null;
+  // V7.0 Automation Settings
+  automationEnabled: boolean;
+  spotlightPrivacyHideBody: boolean;
   syncProvider: 'local' | 'icloud' | 'webdav';
   webdavUrl: string;
   webdavUser: string;
@@ -382,6 +386,29 @@ export interface AIUsageRecord {
   errorMessage?: string;
 }
 
+export interface AutomationRule {
+  id: string;
+  name: string;
+  trigger: 'manual' | 'capture' | 'import' | 'new-doc';
+  action: 'add-tag' | 'append-source' | 'suggest-keywords';
+  targetTag?: string;
+  enabled: boolean;
+  requireConfirm: boolean;
+  lastRunAt?: number;
+  lastStatus?: 'success' | 'failed';
+  createdAt: number;
+}
+
+export interface AutomationTask {
+  id: string;
+  ruleId?: string;
+  name: string;
+  source: string;
+  status: 'waiting' | 'running' | 'success' | 'failed' | 'cancelled';
+  detail: string;
+  createdAt: number;
+}
+
 export interface AppStateData {
   docs: DocumentItem[];
   folders: FolderItem[];
@@ -411,4 +438,7 @@ export interface AppStateData {
   aiPromptTemplates: AIPromptTemplate[];
   aiMessages: AIConversationMessage[];
   aiUsageLogs: AIUsageRecord[];
+  // V7.0 Automation & System Integration
+  automationRules: AutomationRule[];
+  automationTasks: AutomationTask[];
 }

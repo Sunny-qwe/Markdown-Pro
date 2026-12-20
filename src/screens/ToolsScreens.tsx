@@ -376,7 +376,10 @@ export const StatsScreen: React.FC = () => {
 
 export const ExportScreen: React.FC<{ docId?: string }> = ({ docId }) => {
   const { state, activeDocId, activeTheme, pop, showToast, updateSettings } = useApp();
-  const doc = state.docs.find((d) => d.id === (docId || activeDocId)) || state.docs[0];
+  const doc =
+    state.docs.find((d) => !d.deletedAt && d.id === (docId || activeDocId)) ||
+    state.docs.find((d) => !d.deletedAt) ||
+    state.docs[0];
   const pdf = state.settings.pdfSettings;
   const [showPreviewFrame, setShowPreviewFrame] = useState(false);
   const [exportingDocx, setExportingDocx] = useState(false);

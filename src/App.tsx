@@ -1,5 +1,7 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Plus } from 'lucide-react';
+import { Capacitor } from '@capacitor/core';
+import { App as CapApp } from '@capacitor/app';
 import { AppProvider, useApp } from './store/AppContext';
 import { BottomTabBar } from './components/BottomTabBar';
 import { NewActionSheet } from './components/NewActionSheet';
@@ -38,6 +40,7 @@ import {
 } from './screens/AdvancedScreens';
 import { DailyNotesScreen } from './screens/DailyNotesScreen';
 import { AIScreen } from './screens/AIScreen';
+import { AutomationScreen } from './screens/AutomationScreen';
 
 const ROOT_TAB_ROUTES = new Set(['files', 'favorites', 'vaults', 'search', 'settings']);
 
@@ -45,13 +48,56 @@ const AppContent: React.FC = () => {
   const {
     currentRoute,
     activeTab,
+    activeDocId,
+    editorMode,
+    setEditorMode,
     setShowNewSheet,
     switchTab,
+    createDoc,
+    openDoc,
+    openOrCreateDailyNote,
+    markDocSaved,
+    handleDeepLinkUrl,
     effectiveDark,
     toast,
     lightboxUrl,
     setLightboxUrl,
   } = useApp();
+
+  // V7.0 Native iOS URL Scheme (markdownpro://) listener
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    const listener = CapApp.addListener('appUrlOpen', ({ url }) => {
+      if (url) handleDeepLinkUrl(url);
+    });
+    return () => {
+      void listener.then((h) => h.remove());
+    };
+  }, [handleDeepLinkUrl]);
+
+  // V7.0 Global External Keyboard Shortcuts
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey)) return;
+      const key = e.key.toLowerCase();
+      if (key === 'n') {
+        e.preventDefault();
+        const d = createDoc({ title: '新建笔记' });
+        openDoc(d.id, 'edit');
+      } else if (key === 's') {
+        e.preventDefault();
+        if (currentRoute.name === 'editor') markDocSaved(activeDocId);
+      } else if (key === 'p' && currentRoute.name === 'editor') {
+        e.preventDefault();
+        setEditorMode(editorMode === 'preview' ? 'edit' : 'preview');
+      } else if (key === 'd' && e.shiftKey) {
+        e.preventDefault();
+        openOrCreateDailyNote(new Date());
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [currentRoute.name, activeDocId, editorMode, setEditorMode, createDoc, openDoc, markDocSaved, openOrCreateDailyNote]);
 
   const isTabRoot = ROOT_TAB_ROUTES.has(currentRoute.name);
   const showFab = currentRoute.name === 'files';
@@ -82,6 +128,8 @@ const AppContent: React.FC = () => {
         return <DailyNotesScreen />;
       case 'ai-hub':
         return <AIScreen />;
+      case 'automation':
+        return <AutomationScreen initialTab={currentRoute.params?.tab} />;
       case 'editor':
         return <EditorScreen />;
       case 'favorites':

@@ -28,6 +28,8 @@ export function loadAppState(): AppStateData {
       aiPromptTemplates: parsed.aiPromptTemplates || INITIAL_STATE.aiPromptTemplates,
       aiMessages: parsed.aiMessages || [],
       aiUsageLogs: parsed.aiUsageLogs || [],
+      automationRules: parsed.automationRules || INITIAL_STATE.automationRules,
+      automationTasks: parsed.automationTasks || [],
       settings: {
         ...INITIAL_STATE.settings,
         ...(parsed.settings || {}),

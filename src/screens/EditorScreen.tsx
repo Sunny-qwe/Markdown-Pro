@@ -741,7 +741,7 @@ export const EditorScreen: React.FC = () => {
         <button
           type="button"
           className="mp-nav-title-btn"
-          onClick={() => setShowTitleSheet(true)}
+          onClick={() => { setRenameDraft(doc.title); setShowTitleSheet(true); }}
           title="文档信息与操作"
         >
           <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{doc.title}</span>
@@ -1022,7 +1022,7 @@ export const EditorScreen: React.FC = () => {
             <label style={{ display: 'block', fontSize: 12, color: 'var(--mp-text-secondary)', marginBottom: 6 }}>重命名标题（自动同步其他文档的 [[引用]]）</label>
             <div style={{ display: 'flex', gap: 6, marginBottom: 12 }}>
               <input
-                value={renameDraft || doc.title}
+                value={renameDraft}
                 onChange={(e) => setRenameDraft(e.target.value)}
                 style={{ flex: 1, minWidth: 0, padding: '10px 12px', borderRadius: 11, border: '1px solid var(--mp-border-strong)', background: 'var(--mp-surface)', fontSize: 14.5, fontWeight: 600 }}
               />

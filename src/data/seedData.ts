@@ -9,6 +9,7 @@ import {
 } from '../types';
 import { BUILTIN_THEMES } from './themes';
 import { BUILTIN_PROMPT_TEMPLATES } from '../engine/aiEngine';
+import { DEFAULT_AUTOMATION_RULES } from '../engine/automationEngine';
 import { countWords } from '../utils/format';
 
 const now = Date.now();
@@ -543,6 +544,8 @@ export const INITIAL_STATE: AppStateData = {
   aiPromptTemplates: BUILTIN_PROMPT_TEMPLATES,
   aiMessages: [],
   aiUsageLogs: [],
+  automationRules: DEFAULT_AUTOMATION_RULES,
+  automationTasks: [],
   settings: {
     appearance: 'light',
     activeThemeId: 'theme-default',
@@ -603,6 +606,8 @@ export const INITIAL_STATE: AppStateData = {
     saveAIConversations: true,
     saveAIUsageLogs: true,
     activeAIProviderId: null,
+    automationEnabled: false,
+    spotlightPrivacyHideBody: true,
     syncProvider: 'icloud',
     webdavUrl: '',
     webdavUser: '',

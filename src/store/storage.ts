@@ -22,9 +22,19 @@ export function loadAppState(): AppStateData {
       annotations: parsed.annotations || INITIAL_STATE.annotations,
       savedSearches: parsed.savedSearches || INITIAL_STATE.savedSearches,
       recentCommands: parsed.recentCommands || [],
+      openTabs: parsed.openTabs || INITIAL_STATE.openTabs,
+      dirtyDocIds: parsed.dirtyDocIds || [],
       settings: {
         ...INITIAL_STATE.settings,
         ...(parsed.settings || {}),
+        pdfSettings: {
+          ...INITIAL_STATE.settings.pdfSettings,
+          ...(parsed.settings?.pdfSettings || {}),
+        },
+        toolbarOrder:
+          parsed.settings?.toolbarOrder && parsed.settings.toolbarOrder.includes('H1')
+            ? parsed.settings.toolbarOrder
+            : INITIAL_STATE.settings.toolbarOrder,
         maxVersionsPerDoc: parsed.settings?.maxVersionsPerDoc ?? 20,
         showKeyboardHint: false,
       },

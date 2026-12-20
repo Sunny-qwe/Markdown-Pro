@@ -374,16 +374,28 @@ export const StatsScreen: React.FC = () => {
 };
 
 export const ExportScreen: React.FC<{ docId?: string }> = ({ docId }) => {
-  const { state, activeDocId, activeTheme, pop, showToast } = useApp();
+  const { state, activeDocId, activeTheme, pop, showToast, updateSettings } = useApp();
   const doc = state.docs.find((d) => d.id === (docId || activeDocId)) || state.docs[0];
+  const pdf = state.settings.pdfSettings;
+  const [showPreviewFrame, setShowPreviewFrame] = useState(false);
+
+  const patchPdf = (patch: Partial<typeof pdf>) =>
+    updateSettings({ pdfSettings: { ...pdf, ...patch } });
+
+  const buildStyledHtml = () => {
+    const body = renderMarkdownToHtml(doc.content, {
+      enableLatex: state.settings.enableLatex,
+      enableMermaid: state.settings.enableMermaid,
+      sanitizeHtml: state.settings.sanitizeHtml,
+      codeLineNumbers: false,
+      codeWordWrap: true,
+    });
+    return buildExportHtml(doc.title, body, activeTheme.css, pdf, doc.content);
+  };
 
   const handleExportMd = async () => {
     try {
-      const mode = await exportTextFile(
-        `${doc.title}.${doc.format}`,
-        doc.content,
-        'text/markdown;charset=utf-8'
-      );
+      const mode = await exportTextFile(`${doc.title}.${doc.format}`, doc.content, 'text/markdown;charset=utf-8');
       showToast(mode === 'shared' ? '已调起系统分享保存 Markdown' : '已导出 Markdown 文件');
     } catch {
       showToast('导出失败，请重试');
@@ -392,11 +404,7 @@ export const ExportScreen: React.FC<{ docId?: string }> = ({ docId }) => {
 
   const handleExportTxt = async () => {
     try {
-      const mode = await exportTextFile(
-        `${doc.title}.txt`,
-        doc.content.replace(/[#>*_`~]/g, ''),
-        'text/plain;charset=utf-8'
-      );
+      const mode = await exportTextFile(`${doc.title}.txt`, doc.content.replace(/[#>*_`~]/g, ''), 'text/plain;charset=utf-8');
       showToast(mode === 'shared' ? '已调起系统分享保存 TXT' : '已导出纯文本 TXT');
     } catch {
       showToast('导出失败，请重试');
@@ -405,13 +413,7 @@ export const ExportScreen: React.FC<{ docId?: string }> = ({ docId }) => {
 
   const handleExportHtml = async () => {
     try {
-      const body = renderMarkdownToHtml(doc.content, {
-        enableLatex: state.settings.enableLatex,
-        enableMermaid: state.settings.enableMermaid,
-        sanitizeHtml: state.settings.sanitizeHtml,
-      });
-      const html = buildExportHtml(doc.title, body, activeTheme.css);
-      const mode = await exportTextFile(`${doc.title}.html`, html, 'text/html;charset=utf-8');
+      const mode = await exportTextFile(`${doc.title}.html`, buildStyledHtml(), 'text/html;charset=utf-8');
       showToast(
         mode === 'shared'
           ? `已调起系统分享 HTML（${activeTheme.displayName}）`
@@ -424,13 +426,7 @@ export const ExportScreen: React.FC<{ docId?: string }> = ({ docId }) => {
 
   const handleExportPdf = async () => {
     try {
-      const body = renderMarkdownToHtml(doc.content, {
-        enableLatex: state.settings.enableLatex,
-        enableMermaid: state.settings.enableMermaid,
-        sanitizeHtml: state.settings.sanitizeHtml,
-      });
-      const html = buildExportHtml(doc.title, body, activeTheme.css);
-      const mode = await exportPdfOrPrint(doc.title, html);
+      const mode = await exportPdfOrPrint(doc.title, buildStyledHtml());
       showToast(
         mode === 'shared-html'
           ? '请在系统菜单选择「打印 → 储存为 PDF」'
@@ -459,30 +455,95 @@ export const ExportScreen: React.FC<{ docId?: string }> = ({ docId }) => {
     <div className="mp-app-viewport">
       <div className="mp-nav-bar">
         <div className="mp-nav-side"><button type="button" className="mp-icon-btn" onClick={pop}><ChevronLeft size={22} /></button></div>
-        <div className="mp-nav-title">导出文档</div>
+        <div className="mp-nav-title">专业导出中心</div>
         <div className="mp-nav-side right" />
       </div>
       <div className="mp-scroll no-tabs" style={{ paddingTop: 14 }}>
         <div className="mp-info-banner">
-          <span>当前文档：<strong>{doc.title}</strong> · 导出将自动应用主题「{activeTheme.displayName}」。</span>
+          <span>当前文档：<strong>{doc.title}</strong> · 主题：<strong>{activeTheme.displayName}</strong>。</span>
         </div>
 
+        {/* V4.0 Pro PDF Layout Settings */}
+        <div className="mp-section-head">
+          <h3>PDF 排版设置</h3>
+          <button type="button" className="mp-link-btn" style={{ color: 'var(--mp-primary)' }} onClick={() => setShowPreviewFrame((v) => !v)}>
+            {showPreviewFrame ? '收起预览' : '导出前预览'}
+          </button>
+        </div>
+
+        <div className="mp-setting-group">
+          <div className="mp-setting-row">
+            <span className="mp-setting-row-label">纸张大小</span>
+            <select className="mp-select" value={pdf.paperSize} onChange={(e) => patchPdf({ paperSize: e.target.value as typeof pdf.paperSize })}>
+              <option value="A4">A4</option>
+              <option value="A5">A5</option>
+              <option value="Letter">Letter</option>
+            </select>
+          </div>
+          <div className="mp-setting-row">
+            <span className="mp-setting-row-label">页面方向</span>
+            <select className="mp-select" value={pdf.orientation} onChange={(e) => patchPdf({ orientation: e.target.value as typeof pdf.orientation })}>
+              <option value="portrait">纵向</option>
+              <option value="landscape">横向</option>
+            </select>
+          </div>
+          <div className="mp-setting-row">
+            <span className="mp-setting-row-label">页边距</span>
+            <select className="mp-select" value={pdf.margin} onChange={(e) => patchPdf({ margin: e.target.value as typeof pdf.margin })}>
+              <option value="narrow">紧凑 (12mm)</option>
+              <option value="normal">标准 (18mm)</option>
+              <option value="wide">宽松 (26mm)</option>
+            </select>
+          </div>
+          <div className="mp-setting-row">
+            <span className="mp-setting-row-label">正文字号</span>
+            <div className="mp-stepper">
+              <button type="button" className="mp-stepper-btn" onClick={() => patchPdf({ fontSize: Math.max(10, pdf.fontSize - 1) })}>−</button>
+              <span className="mp-stepper-val">{pdf.fontSize}px</span>
+              <button type="button" className="mp-stepper-btn" onClick={() => patchPdf({ fontSize: Math.min(22, pdf.fontSize + 1) })}>+</button>
+            </div>
+          </div>
+          <div className="mp-setting-row">
+            <span className="mp-setting-row-label">包含标题</span>
+            <button type="button" className={`mp-switch ${pdf.showTitle ? 'on' : ''}`} onClick={() => patchPdf({ showTitle: !pdf.showTitle })} />
+          </div>
+          <div className="mp-setting-row">
+            <span className="mp-setting-row-label">自动生成目录 (TOC)</span>
+            <button type="button" className={`mp-switch ${pdf.showToc ? 'on' : ''}`} onClick={() => patchPdf({ showToc: !pdf.showToc })} />
+          </div>
+          <div className="mp-setting-row">
+            <span className="mp-setting-row-label">页眉 / 页脚</span>
+            <button type="button" className={`mp-switch ${pdf.showHeader ? 'on' : ''}`} onClick={() => patchPdf({ showHeader: !pdf.showHeader, showFooter: !pdf.showHeader })} />
+          </div>
+        </div>
+
+        {showPreviewFrame && (
+          <div style={{ marginBottom: 14, borderRadius: 14, overflow: 'hidden', border: '1px solid var(--mp-border-strong)', background: '#fff' }}>
+            <iframe
+              title="PDF 排版预览"
+              sandbox=""
+              srcDoc={buildStyledHtml()}
+              style={{ width: '100%', height: 260, border: 'none', display: 'block' }}
+            />
+          </div>
+        )}
+
         <div className="mp-card-list">
-          <button type="button" className="mp-row-card" onClick={handleExportMd}>
-            <span className="mp-row-icon-box" style={{ background: '#edf2ff', color: '#4f6ef7' }}><FileText size={20} /></span>
-            <div className="mp-row-main"><div className="mp-row-title">导出 Markdown (.md)</div><div className="mp-row-sub">保留完整源码与 YAML 信息</div></div>
+          <button type="button" className="mp-row-card" onClick={handleExportPdf}>
+            <span className="mp-row-icon-box" style={{ background: '#fff1f2', color: '#e11d48' }}><Printer size={20} /></span>
+            <div className="mp-row-main"><div className="mp-row-title">导出 PDF（{pdf.paperSize} · {pdf.orientation === 'portrait' ? '纵向' : '横向'}）</div><div className="mp-row-sub">长代码自动换行 · 表格不裁切 · 调起系统打印</div></div>
             <Download size={17} color="var(--mp-text-tertiary)" />
           </button>
 
           <button type="button" className="mp-row-card" onClick={handleExportHtml}>
             <span className="mp-row-icon-box" style={{ background: '#f0eaff', color: '#7c5df7' }}><FileCode2 size={20} /></span>
-            <div className="mp-row-main"><div className="mp-row-title">导出 HTML 网页</div><div className="mp-row-sub">内嵌当前主题样式，离线即开</div></div>
+            <div className="mp-row-main"><div className="mp-row-title">导出 HTML 网页</div><div className="mp-row-sub">内嵌当前主题、目录与排版样式</div></div>
             <Download size={17} color="var(--mp-text-tertiary)" />
           </button>
 
-          <button type="button" className="mp-row-card" onClick={handleExportPdf}>
-            <span className="mp-row-icon-box" style={{ background: '#fff1f2', color: '#e11d48' }}><Printer size={20} /></span>
-            <div className="mp-row-main"><div className="mp-row-title">导出 PDF（打印视图）</div><div className="mp-row-sub">支持 A4 纸张、页边距与当前主题</div></div>
+          <button type="button" className="mp-row-card" onClick={handleExportMd}>
+            <span className="mp-row-icon-box" style={{ background: '#edf2ff', color: '#4f6ef7' }}><FileText size={20} /></span>
+            <div className="mp-row-main"><div className="mp-row-title">导出 Markdown (.md)</div><div className="mp-row-sub">保留完整源码与 Front Matter</div></div>
             <Download size={17} color="var(--mp-text-tertiary)" />
           </button>
 

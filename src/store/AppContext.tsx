@@ -102,6 +102,12 @@ interface AppContextValue {
   deleteSavedSearch: (id: string) => void;
   recordRecentCommand: (id: string) => void;
   toggleTaskGlobal: (docId: string, taskIndex: number) => void;
+  // V4.0 Multi-tab actions
+  closeTab: (docId: string) => void;
+  closeOtherTabs: (docId: string) => void;
+  closeAllTabs: () => void;
+  reorderTabs: (fromIdx: number, toIdx: number) => void;
+  markDocSaved: (docId: string) => void;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -180,6 +186,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setShowNewSheet(false);
     setState((prev) => ({
       ...prev,
+      openTabs: prev.openTabs.includes(docId) ? prev.openTabs : [...prev.openTabs, docId],
       docs: prev.docs.map((d) => (d.id === docId ? { ...d, openedAt: Date.now() } : d)),
     }));
     setStack((prev) => {
@@ -244,6 +251,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return {
         ...prev,
         annotations: nextAnnotations,
+        dirtyDocIds:
+          patch.content !== undefined && !prev.settings.autoSave
+            ? Array.from(new Set([...prev.dirtyDocIds, id]))
+            : prev.dirtyDocIds,
         docs: prev.docs.map((d) => {
           if (d.id !== id) return d;
           const nextContent = patch.content !== undefined ? patch.content : d.content;
@@ -777,6 +788,60 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [state.docs, updateDoc]
   );
 
+  // ---- V4.0 Multi-Tab Management ----
+  const closeTab = useCallback(
+    (docId: string) => {
+      setState((prev) => {
+        const nextTabs = prev.openTabs.filter((id) => id !== docId);
+        const nextDirty = prev.dirtyDocIds.filter((id) => id !== docId);
+        return { ...prev, openTabs: nextTabs, dirtyDocIds: nextDirty };
+      });
+      if (activeDocId === docId) {
+        const remaining = state.openTabs.filter((id) => id !== docId);
+        if (remaining.length > 0) {
+          setActiveDocId(remaining[remaining.length - 1]);
+        } else {
+          pop();
+        }
+      }
+    },
+    [activeDocId, state.openTabs, pop]
+  );
+
+  const closeOtherTabs = useCallback((docId: string) => {
+    setState((prev) => ({
+      ...prev,
+      openTabs: [docId],
+      dirtyDocIds: prev.dirtyDocIds.filter((id) => id === docId),
+    }));
+    setActiveDocId(docId);
+    showToast('已关闭其他标签页');
+  }, [showToast]);
+
+  const closeAllTabs = useCallback(() => {
+    setState((prev) => ({ ...prev, openTabs: [], dirtyDocIds: [] }));
+    pop();
+    showToast('已关闭全部标签页');
+  }, [pop, showToast]);
+
+  const reorderTabs = useCallback((fromIdx: number, toIdx: number) => {
+    setState((prev) => {
+      const next = [...prev.openTabs];
+      if (fromIdx < 0 || toIdx < 0 || fromIdx >= next.length || toIdx >= next.length) return prev;
+      const [moved] = next.splice(fromIdx, 1);
+      next.splice(toIdx, 0, moved);
+      return { ...prev, openTabs: next };
+    });
+  }, []);
+
+  const markDocSaved = useCallback((docId: string) => {
+    setState((prev) => ({
+      ...prev,
+      dirtyDocIds: prev.dirtyDocIds.filter((id) => id !== docId),
+    }));
+    showToast('已保存当前文档');
+  }, [showToast]);
+
   const jumpToOverviewScreen = useCallback((key: string) => {
     setShowNewSheet(false);
     updateSettings({ viewMode: 'iphone' });
@@ -918,6 +983,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     deleteSavedSearch,
     recordRecentCommand,
     toggleTaskGlobal,
+    closeTab,
+    closeOtherTabs,
+    closeAllTabs,
+    reorderTabs,
+    markDocSaved,
   };
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

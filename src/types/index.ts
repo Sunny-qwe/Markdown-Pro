@@ -45,7 +45,7 @@ export interface RouteEntry {
   params?: Record<string, string>;
 }
 
-export type EditorMode = 'edit' | 'preview' | 'split' | 'read';
+export type EditorMode = 'edit' | 'preview' | 'split' | 'split-h' | 'split-v' | 'read';
 
 export type ViewMode = 'iphone' | 'fullscreen' | 'overview';
 
@@ -276,6 +276,28 @@ export interface AppSettings {
   enableMermaid: boolean;
   enableLatex: boolean;
   sanitizeHtml: boolean;
+  // V4.0 Professional Creation Settings
+  splitRatio: number; // 0.25 - 0.75
+  scrollSync: boolean;
+  lineNumbers: boolean;
+  highlightActiveLine: boolean;
+  wordWrap: boolean;
+  tabWidth: 2 | 4;
+  vimMode: boolean;
+  codeLineNumbers: boolean;
+  codeWordWrap: boolean;
+  hiddenToolbarItems: string[];
+  pdfSettings: {
+    paperSize: 'A4' | 'A5' | 'Letter';
+    orientation: 'portrait' | 'landscape';
+    margin: 'narrow' | 'normal' | 'wide';
+    showHeader: boolean;
+    showFooter: boolean;
+    showPageNumber: boolean;
+    showTitle: boolean;
+    showToc: boolean;
+    fontSize: number;
+  };
   appLockEnabled: boolean;
   syncProvider: 'local' | 'icloud' | 'webdav';
   webdavUrl: string;
@@ -315,4 +337,7 @@ export interface AppStateData {
   annotations: AnnotationItem[];
   savedSearches: SavedSearchItem[];
   recentCommands: string[];
+  // V4.0 Multi-tab persistence
+  openTabs: string[];
+  dirtyDocIds: string[];
 }

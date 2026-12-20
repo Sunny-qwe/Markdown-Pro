@@ -1313,3 +1313,258 @@
 .mp-empty-sub {
   font-size: 12.5px;
 }
+
+/* ---- V4.0 Multi-Tab Bar ---- */
+.mp-tabstrip {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px 6px;
+  background: var(--mp-bg);
+  border-bottom: 1px solid var(--mp-border);
+  overflow-x: auto;
+  flex-shrink: 0;
+  scrollbar-width: none;
+}
+.mp-tabstrip::-webkit-scrollbar {
+  display: none;
+}
+.mp-doc-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px 5px 10px;
+  border-radius: 9px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--mp-text-secondary);
+  background: var(--mp-surface-muted);
+  border: 1px solid transparent;
+  white-space: nowrap;
+  flex-shrink: 0;
+  max-width: 150px;
+  transition: all 0.16s ease;
+}
+.mp-doc-tab.active {
+  background: var(--mp-surface);
+  color: var(--mp-primary-deep);
+  border-color: rgba(91, 124, 250, 0.28);
+  box-shadow: 0 2px 6px rgba(32, 44, 96, 0.06);
+}
+.mp-doc-tab-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mp-doc-tab-dirty {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #f59e0b;
+  flex-shrink: 0;
+}
+.mp-doc-tab-close {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--mp-text-tertiary);
+}
+.mp-doc-tab-close:hover {
+  background: rgba(100, 116, 139, 0.2);
+  color: var(--mp-text);
+}
+
+/* ---- V4.0 Resizable Split Panes ---- */
+.mp-split-container {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+  min-width: 0;
+  position: relative;
+}
+.mp-split-container.vertical {
+  flex-direction: column;
+}
+.mp-split-container.horizontal {
+  flex-direction: row;
+}
+.mp-split-pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+.mp-split-divider {
+  flex-shrink: 0;
+  background: var(--mp-border-strong);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  touch-action: none;
+  z-index: 5;
+}
+.mp-split-container.vertical .mp-split-divider {
+  height: 10px;
+  cursor: row-resize;
+}
+.mp-split-container.horizontal .mp-split-divider {
+  width: 10px;
+  cursor: col-resize;
+}
+.mp-split-grip {
+  border-radius: 99px;
+  background: rgba(100, 116, 139, 0.45);
+}
+.mp-split-container.vertical .mp-split-grip {
+  width: 36px;
+  height: 3.5px;
+}
+.mp-split-container.horizontal .mp-split-grip {
+  width: 3.5px;
+  height: 36px;
+}
+
+/* ---- V4.0 Enhanced Code Block Cards ---- */
+.mp-code-card {
+  margin: 0.9em 0;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #1e2235;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+.mp-code-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 10px;
+  background: rgba(255, 255, 255, 0.06);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  color: #cbd5e1;
+  font-size: 11px;
+  font-weight: 600;
+}
+.mp-code-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.mp-mini-action {
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.14);
+  color: #f1f5f9;
+  font-size: 10.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  cursor: pointer;
+}
+.mp-mini-action:hover {
+  background: rgba(255, 255, 255, 0.24);
+}
+.mp-code-body {
+  display: flex;
+  overflow-x: auto;
+}
+.mp-code-body.mp-code-wrap .mp-code-pre {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.mp-code-gutter {
+  display: flex;
+  flex-direction: column;
+  padding: 11px 8px 11px 10px;
+  text-align: right;
+  font-family: var(--mp-font-mono);
+  font-size: 0.78em;
+  line-height: 1.55;
+  color: rgba(148, 163, 184, 0.55);
+  border-right: 1px solid rgba(255, 255, 255, 0.07);
+  user-select: none;
+  flex-shrink: 0;
+}
+.mp-md-render .mp-code-pre {
+  margin: 0 !important;
+  padding: 11px 13px !important;
+  border: none !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  flex: 1;
+  min-width: 0;
+  line-height: 1.55;
+}
+.mp-md-render .mp-code-copy-btn {
+  position: static;
+}
+
+/* ---- V4.0 Mermaid Cards & Math Error ---- */
+.mp-mermaid-card {
+  margin: 0.9em 0;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid rgba(100, 116, 139, 0.22);
+  background: rgba(248, 250, 252, 0.96);
+}
+.mp-mermaid-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 10px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #475569;
+  background: rgba(226, 232, 240, 0.55);
+  border-bottom: 1px solid rgba(100, 116, 139, 0.16);
+}
+.mp-mermaid-actions {
+  display: flex;
+  gap: 5px;
+}
+.mp-mermaid-bar .mp-mini-action {
+  background: rgba(91, 124, 250, 0.14);
+  color: #3f5ef5;
+}
+.mp-mermaid-box {
+  padding: 12px;
+  overflow-x: auto;
+  text-align: center;
+}
+.mp-mermaid-error,
+.mp-math-error {
+  display: inline-block;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: #ffedd5;
+  color: #c2410c;
+  font-size: 12px;
+  font-family: var(--mp-font-mono);
+}
+.md-tok-math {
+  color: #0f766e;
+  background: rgba(20, 184, 166, 0.1);
+  border-radius: 4px;
+}
+
+/* ---- V4.0 Active Line & Vim Mode Pill ---- */
+.mp-vim-pill {
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: #fff;
+}
+.mp-vim-pill.normal { background: #5b7cfa; }
+.mp-vim-pill.insert { background: #10b981; }
+.mp-vim-pill.visual { background: #f59e0b; }
+.mp-active-line-band {
+  position: absolute;
+  left: 0;
+  right: 0;
+  background: rgba(91, 124, 250, 0.08);
+  pointer-events: none;
+}

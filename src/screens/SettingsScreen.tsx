@@ -360,32 +360,107 @@ export const SettingsGenericScreen: React.FC<{ section: string }> = ({ section }
   };
 
   if (section === 'editor') {
+    const ALL_TB = ['H1', 'H2', 'H3', 'B', 'I', 'S', 'quote', 'code', 'codeblock', 'link', 'image', 'ul', 'ol', 'task', 'table', 'math', 'mermaid', 'wiki'];
+    const TB_LABELS: Record<string, string> = {
+      H1: 'H1', H2: 'H2', H3: 'H3', B: '粗体', I: '斜体', S: '删除线', quote: '引用',
+      code: '行内代码', codeblock: '代码块', link: '链接', image: '图片', ul: '无序列表',
+      ol: '有序列表', task: '任务', table: '表格', math: '公式', mermaid: 'Mermaid', wiki: '双链',
+    };
+
+    const toggleTb = (key: string) => {
+      const hidden = s.hiddenToolbarItems || [];
+      const next = hidden.includes(key) ? hidden.filter((k) => k !== key) : [...hidden, key];
+      updateSettings({ hiddenToolbarItems: next });
+    };
+
     return (
       <div className="mp-app-viewport">
         <div className="mp-nav-bar">
           <div className="mp-nav-side"><button type="button" className="mp-icon-btn" onClick={pop}><ChevronLeft size={22} /></button></div>
-          <div className="mp-nav-title">编辑器设置</div>
+          <div className="mp-nav-title">编辑器设置中心</div>
           <div className="mp-nav-side right" />
         </div>
         <div className="mp-scroll no-tabs" style={{ paddingTop: 14 }}>
+          <div className="mp-section-head"><h3>编辑体验</h3></div>
           <div className="mp-setting-group">
             <div className="mp-setting-row">
-              <div><div className="mp-setting-row-label">自动保存</div><div className="mp-setting-row-sub">编辑停顿后自动写入本地存储</div></div>
+              <div><div className="mp-setting-row-label">自动保存</div><div className="mp-setting-row-sub">关闭后显示未保存黄点并支持手动保存</div></div>
               <button type="button" className={`mp-switch ${s.autoSave ? 'on' : ''}`} onClick={() => updateSettings({ autoSave: !s.autoSave })} />
             </div>
             <div className="mp-setting-row">
-              <div><div className="mp-setting-row-label">源码语法高亮</div><div className="mp-setting-row-sub">标题、加粗、链接与代码着色</div></div>
+              <div><div className="mp-setting-row-label">源码语法高亮</div><div className="mp-setting-row-sub">标题、加粗、公式、链接与代码着色</div></div>
               <button type="button" className={`mp-switch ${s.syntaxHighlight ? 'on' : ''}`} onClick={() => updateSettings({ syntaxHighlight: !s.syntaxHighlight })} />
             </div>
             <div className="mp-setting-row">
-              <div><div className="mp-setting-row-label">自动缩进</div><div className="mp-setting-row-sub">列表与引用换行自动延续前缀</div></div>
-              <button type="button" className={`mp-switch ${s.autoIndent ? 'on' : ''}`} onClick={() => updateSettings({ autoIndent: !s.autoIndent })} />
+              <div><div className="mp-setting-row-label">行号显示</div><div className="mp-setting-row-sub">左侧显示源码行号</div></div>
+              <button type="button" className={`mp-switch ${s.lineNumbers ? 'on' : ''}`} onClick={() => updateSettings({ lineNumbers: !s.lineNumbers })} />
             </div>
             <div className="mp-setting-row">
-              <div><div className="mp-setting-row-label">模拟键盘演示栏</div><div className="mp-setting-row-sub">在桌面端预览 iOS 键盘布局</div></div>
-              <button type="button" className={`mp-switch ${s.showKeyboardHint ? 'on' : ''}`} onClick={() => updateSettings({ showKeyboardHint: !s.showKeyboardHint })} />
+              <div><div className="mp-setting-row-label">当前光标行高亮</div><div className="mp-setting-row-sub">突出显示正在编辑的行</div></div>
+              <button type="button" className={`mp-switch ${s.highlightActiveLine ? 'on' : ''}`} onClick={() => updateSettings({ highlightActiveLine: !s.highlightActiveLine })} />
+            </div>
+            <div className="mp-setting-row">
+              <div><div className="mp-setting-row-label">自动换行</div><div className="mp-setting-row-sub">长行自动折行适配手机屏幕</div></div>
+              <button type="button" className={`mp-switch ${s.wordWrap ? 'on' : ''}`} onClick={() => updateSettings({ wordWrap: !s.wordWrap })} />
+            </div>
+            <div className="mp-setting-row">
+              <div><div className="mp-setting-row-label">括号 / 引号自动补全</div><div className="mp-setting-row-sub">中文输入法拼音组合期间自动跳过</div></div>
+              <button type="button" className={`mp-switch ${s.bracketMatch ? 'on' : ''}`} onClick={() => updateSettings({ bracketMatch: !s.bracketMatch })} />
+            </div>
+            <div className="mp-setting-row">
+              <span className="mp-setting-row-label">Tab 缩进宽度</span>
+              <select className="mp-select" value={s.tabWidth} onChange={(e) => updateSettings({ tabWidth: Number(e.target.value) as 2 | 4 })}>
+                <option value={2}>2 空格</option>
+                <option value={4}>4 空格</option>
+              </select>
+            </div>
+            <div className="mp-setting-row">
+              <div><div className="mp-setting-row-label">分屏滚动同步</div><div className="mp-setting-row-sub">编辑器与实时预览按比例联动滚动</div></div>
+              <button type="button" className={`mp-switch ${s.scrollSync ? 'on' : ''}`} onClick={() => updateSettings({ scrollSync: !s.scrollSync })} />
+            </div>
+            <div className="mp-setting-row">
+              <div><div className="mp-setting-row-label">Vim 编辑模式</div><div className="mp-setting-row-sub">支持 Esc / i / v / hjkl / w / b / dd / yy / p / u</div></div>
+              <button type="button" className={`mp-switch ${s.vimMode ? 'on' : ''}`} onClick={() => updateSettings({ vimMode: !s.vimMode })} />
             </div>
           </div>
+
+          <div className="mp-section-head"><h3>代码块预览</h3></div>
+          <div className="mp-setting-group">
+            <div className="mp-setting-row">
+              <span className="mp-setting-row-label">代码块显示行号</span>
+              <button type="button" className={`mp-switch ${s.codeLineNumbers ? 'on' : ''}`} onClick={() => updateSettings({ codeLineNumbers: !s.codeLineNumbers })} />
+            </div>
+            <div className="mp-setting-row">
+              <span className="mp-setting-row-label">代码块自动换行</span>
+              <button type="button" className={`mp-switch ${s.codeWordWrap ? 'on' : ''}`} onClick={() => updateSettings({ codeWordWrap: !s.codeWordWrap })} />
+            </div>
+          </div>
+
+          <div className="mp-section-head">
+            <h3>快捷工具栏自定义</h3>
+            <button type="button" className="mp-link-btn" onClick={() => updateSettings({ hiddenToolbarItems: [], toolbarOrder: ALL_TB })}>
+              恢复默认
+            </button>
+          </div>
+          <div className="mp-setting-group" style={{ padding: 12 }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+              {ALL_TB.map((key) => {
+                const visible = !(s.hiddenToolbarItems || []).includes(key);
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    className={`mp-pill ${visible ? 'active' : ''}`}
+                    style={{ opacity: visible ? 1 : 0.55 }}
+                    onClick={() => toggleTb(key)}
+                  >
+                    {visible ? '✓ ' : '+ '}{TB_LABELS[key]}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           <div className="mp-card-list">
             <button type="button" className="mp-row-card" onClick={() => push('snippets')}>
               <div className="mp-row-main"><div className="mp-row-title">代码片段中心</div><div className="mp-row-sub">共 {state.snippets.length} 条可复用片段</div></div>

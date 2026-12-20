@@ -3,40 +3,54 @@ import DOMPurify from 'dompurify';
 import hljs from 'highlight.js';
 import katex from 'katex';
 import 'katex/dist/katex.min.css';
+import { AppSettings } from '../types';
 import { escapeHtml } from '../utils/format';
 
 export interface RenderOptions {
   enableLatex?: boolean;
   enableMermaid?: boolean;
   sanitizeHtml?: boolean;
+  codeLineNumbers?: boolean;
+  codeWordWrap?: boolean;
+}
+
+function safeKatex(expr: string, displayMode: boolean): string {
+  try {
+    return katex.renderToString(expr.trim(), {
+      displayMode,
+      throwOnError: true,
+      strict: false,
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '公式语法错误';
+    return `<span class="mp-math-error" title="${escapeHtml(msg)}">公式错误: ${escapeHtml(expr.trim().slice(0, 60))}</span>`;
+  }
 }
 
 export function renderMarkdownToHtml(raw: string, opts: RenderOptions = {}): string {
-  const { enableLatex = true, enableMermaid = true, sanitizeHtml = true } = opts;
+  const {
+    enableLatex = true,
+    enableMermaid = true,
+    sanitizeHtml = true,
+    codeLineNumbers = true,
+    codeWordWrap = false,
+  } = opts;
 
-  // Strip YAML front matter for display (optional clean preview)
+  // Strip YAML front matter for display
   let source = raw.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '');
 
-  // Pre-extract block math $$...$$
+  // Pre-extract block math $$...$$ and inline math $...$
   const mathBlocks: string[] = [];
   if (enableLatex) {
     source = source.replace(/\$\$([\s\S]+?)\$\$/g, (_, expr: string) => {
       const idx = mathBlocks.length;
-      try {
-        mathBlocks.push(katex.renderToString(expr.trim(), { displayMode: true, throwOnError: false }));
-      } catch {
-        mathBlocks.push(`<pre>${escapeHtml(expr)}</pre>`);
-      }
+      mathBlocks.push(safeKatex(expr, true));
       return `\n\nMPMATHBLOCK_${idx}_END\n\n`;
     });
 
     source = source.replace(/\$([^$\n]+?)\$/g, (_, expr: string) => {
       const idx = mathBlocks.length;
-      try {
-        mathBlocks.push(katex.renderToString(expr.trim(), { displayMode: false, throwOnError: false }));
-      } catch {
-        mathBlocks.push(`<code>${escapeHtml(expr)}</code>`);
-      }
+      mathBlocks.push(safeKatex(expr, false));
       return `MPMATHINLINE_${idx}_END`;
     });
   }
@@ -48,7 +62,6 @@ export function renderMarkdownToHtml(raw: string, opts: RenderOptions = {}): str
     return `<a href="#" class="mp-wikilink" data-wikilink="${escapeHtml(cleanTarget)}">${escapeHtml(display)}</a>`;
   });
 
-  // Track task checkbox index so clicks map back to actual markdown source lines
   let taskIndex = 0;
 
   const markedInstance = new Marked({
@@ -59,7 +72,7 @@ export function renderMarkdownToHtml(raw: string, opts: RenderOptions = {}): str
         const language = (lang || '').trim().toLowerCase();
         if (language === 'mermaid' && enableMermaid) {
           const encoded = encodeURIComponent(text);
-          return `<div class="mp-mermaid-box" data-mermaid="${encoded}"><div style="font-size:11px;color:#64748b;margin-bottom:4px;">Mermaid 图表</div><pre style="margin:0;background:transparent;color:#334155;font-size:11px;text-align:left;">${escapeHtml(text)}</pre></div>`;
+          return `<div class="mp-mermaid-card"><div class="mp-mermaid-bar"><span>Mermaid 图表</span><div class="mp-mermaid-actions"><button type="button" class="mp-mini-action" data-mermaid-zoom="${encoded}">放大</button><button type="button" class="mp-mini-action" data-mermaid-svg="${encoded}">SVG</button><button type="button" class="mp-mini-action" data-mermaid-png="${encoded}">PNG</button></div></div><div class="mp-mermaid-box" data-mermaid="${encoded}"><pre style="margin:0;background:transparent;color:#334155;font-size:11px;text-align:left;">${escapeHtml(text)}</pre></div></div>`;
         }
         let highlighted = escapeHtml(text);
         try {
@@ -72,7 +85,12 @@ export function renderMarkdownToHtml(raw: string, opts: RenderOptions = {}): str
           highlighted = escapeHtml(text);
         }
         const safeCode = encodeURIComponent(text);
-        return `<pre><button type="button" class="mp-code-copy-btn" data-copy-code="${safeCode}">复制</button><code class="hljs language-${escapeHtml(language || 'text')}">${highlighted}</code></pre>`;
+        const lineCount = text.split('\n').length;
+        const gutter = codeLineNumbers
+          ? `<div class="mp-code-gutter" aria-hidden="true">${Array.from({ length: lineCount }, (_, i) => `<span>${i + 1}</span>`).join('')}</div>`
+          : '';
+        const wrapClass = codeWordWrap ? 'mp-code-wrap' : '';
+        return `<div class="mp-code-card" data-code-lang="${escapeHtml(language || 'text')}"><div class="mp-code-header"><span class="mp-code-lang">${escapeHtml(language || 'text')} · ${lineCount} 行</span><div class="mp-code-tools"><button type="button" class="mp-mini-action" data-code-toggle="1">折叠</button><button type="button" class="mp-mini-action" data-code-full="${safeCode}" data-code-full-lang="${escapeHtml(language || 'text')}">全屏</button><button type="button" class="mp-mini-action mp-code-copy-btn" data-copy-code="${safeCode}">复制</button></div></div><div class="mp-code-body ${wrapClass}">${gutter}<pre class="mp-code-pre"><code class="hljs language-${escapeHtml(language || 'text')}">${highlighted}</code></pre></div></div>`;
       },
       table(token) {
         const header = token.header
@@ -119,7 +137,6 @@ export function renderMarkdownToHtml(raw: string, opts: RenderOptions = {}): str
 
   let html = markedInstance.parse(source) as string;
 
-  // Restore math blocks
   if (enableLatex) {
     html = html.replace(/<p>MPMATHBLOCK_(\d+)_END<\/p>/g, (_, i) => mathBlocks[Number(i)] || '');
     html = html.replace(/MPMATHBLOCK_(\d+)_END/g, (_, i) => mathBlocks[Number(i)] || '');
@@ -128,7 +145,23 @@ export function renderMarkdownToHtml(raw: string, opts: RenderOptions = {}): str
 
   if (sanitizeHtml) {
     html = DOMPurify.sanitize(html, {
-      ADD_ATTR: ['data-wikilink', 'data-task-index', 'data-copy-code', 'data-mermaid', 'checked', 'type', 'target'],
+      ADD_ATTR: [
+        'data-wikilink',
+        'data-task-index',
+        'data-copy-code',
+        'data-code-toggle',
+        'data-code-full',
+        'data-code-full-lang',
+        'data-code-lang',
+        'data-mermaid',
+        'data-mermaid-zoom',
+        'data-mermaid-svg',
+        'data-mermaid-png',
+        'checked',
+        'type',
+        'target',
+        'title',
+      ],
       ADD_TAGS: ['math', 'semantics', 'mrow', 'mi', 'mo', 'mn', 'msup', 'msub', 'mfrac', 'sqrt', 'annotation'],
       FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'form'],
       FORBID_ATTR: ['onerror', 'onload', 'onclick', 'onmouseover'],
@@ -161,6 +194,7 @@ export function highlightEditorMarkdown(text: string): string {
       return escaped
         .replace(/(\*\*[^*]+\*\*)/g, '<span class="md-tok-bold">$1</span>')
         .replace(/(`[^`]+`)/g, '<span class="md-tok-code">$1</span>')
+        .replace(/(\$\$?[^$]+\$\$?)/g, '<span class="md-tok-math">$1</span>')
         .replace(/(\[\[[^\]]+\]\])/g, '<span class="md-tok-link">$1</span>');
     })
     .join('\n');
@@ -194,7 +228,33 @@ export function extractOutline(content: string): Array<{ level: number; text: st
   return out;
 }
 
-export function buildExportHtml(docTitle: string, bodyHtml: string, themeCss: string): string {
+export function buildExportHtml(
+  docTitle: string,
+  bodyHtml: string,
+  themeCss: string,
+  pdf?: AppSettings['pdfSettings'],
+  rawMarkdown?: string
+): string {
+  const paper = pdf?.paperSize || 'A4';
+  const orient = pdf?.orientation || 'portrait';
+  const marginMap = { narrow: '12mm', normal: '18mm', wide: '26mm' };
+  const margin = marginMap[pdf?.margin || 'normal'];
+  const fontSize = pdf?.fontSize || 14;
+  const outline = pdf?.showToc && rawMarkdown ? extractOutline(rawMarkdown) : [];
+
+  const tocHtml =
+    outline.length > 0
+      ? `<nav class="mp-export-toc"><strong>目录</strong><ul>${outline
+          .map((h) => `<li style="margin-left:${(h.level - 1) * 14}px;">${escapeHtml(h.text)}</li>`)
+          .join('')}</ul></nav>`
+      : '';
+
+  const titleHtml = pdf?.showTitle !== false ? `<h1 class="mp-export-title">${escapeHtml(docTitle)}</h1>` : '';
+  const headerHtml = pdf?.showHeader ? `<div class="mp-export-header">${escapeHtml(docTitle)} · Markdown Pro</div>` : '';
+  const footerHtml = pdf?.showFooter
+    ? `<div class="mp-export-footer">导出自 Markdown Pro${pdf?.showPageNumber ? ' · 支持系统分页页码' : ''}</div>`
+    : '';
+
   return `<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -202,18 +262,36 @@ export function buildExportHtml(docTitle: string, bodyHtml: string, themeCss: st
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>${escapeHtml(docTitle)}</title>
 <style>
-  body { margin: 0; padding: 32px 20px; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; background: #f8fafc; }
-  .mp-md-render { max-width: 780px; margin: 0 auto; padding: 36px 40px; border-radius: 16px; box-shadow: 0 8px 32px rgba(15,23,42,.08); line-height: 1.75; }
-  .mp-md-render img { max-width: 100%; border-radius: 12px; }
-  .mp-md-render table { width: 100%; border-collapse: collapse; margin: 16px 0; }
-  .mp-md-render th, .mp-md-render td { padding: 10px 12px; border: 1px solid rgba(100,116,139,.25); }
-  .mp-md-render pre { padding: 14px 16px; border-radius: 10px; overflow-x: auto; }
-  .mp-code-copy-btn { display: none; }
+  @page { size: ${paper} ${orient}; margin: ${margin}; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 20px; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif; background: #f8fafc; font-size: ${fontSize}px; }
+  .mp-export-page { max-width: ${orient === 'landscape' ? '960px' : '760px'}; margin: 0 auto; padding: 28px 32px; border-radius: 14px; background: #fff; box-shadow: 0 8px 30px rgba(15,23,42,.08); }
+  .mp-export-header { font-size: 11px; color: #64748b; border-bottom: 1px solid #e2e8f0; padding-bottom: 6px; margin-bottom: 18px; }
+  .mp-export-footer { font-size: 11px; color: #64748b; border-top: 1px solid #e2e8f0; padding-top: 8px; margin-top: 26px; text-align: center; }
+  .mp-export-title { margin: 0 0 14px; font-size: 1.9em; color: #0f172a; }
+  .mp-export-toc { padding: 12px 16px; border-radius: 10px; background: #f1f5f9; margin-bottom: 20px; font-size: 0.9em; }
+  .mp-export-toc ul { margin: 6px 0 0; padding-left: 16px; }
+  .mp-md-render { line-height: 1.75; word-wrap: break-word; overflow-wrap: break-word; }
+  .mp-md-render img { max-width: 100%; height: auto; border-radius: 10px; page-break-inside: avoid; }
+  .mp-md-render table { width: 100%; border-collapse: collapse; margin: 16px 0; table-layout: fixed; word-break: break-word; }
+  .mp-md-render th, .mp-md-render td { padding: 8px 10px; border: 1px solid rgba(100,116,139,.25); }
+  .mp-code-header, .mp-mermaid-actions, .mp-code-gutter { display: none !important; }
+  .mp-code-pre, .mp-md-render pre { padding: 12px 14px; border-radius: 10px; white-space: pre-wrap; word-break: break-word; overflow-x: hidden; page-break-inside: avoid; }
+  @media print {
+    body { background: #fff; padding: 0; }
+    .mp-export-page { box-shadow: none; padding: 0; max-width: none; border-radius: 0; }
+  }
   ${themeCss}
 </style>
 </head>
 <body>
-  <article class="mp-md-render">${bodyHtml}</article>
+  <div class="mp-export-page">
+    ${headerHtml}
+    ${titleHtml}
+    ${tocHtml}
+    <article class="mp-md-render">${bodyHtml}</article>
+    ${footerHtml}
+  </div>
 </body>
 </html>`;
 }

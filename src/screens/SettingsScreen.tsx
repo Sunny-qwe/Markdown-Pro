@@ -612,6 +612,10 @@ export const SettingsGenericScreen: React.FC<{ section: string }> = ({ section }
               <div><div className="mp-setting-row-label">HTML 安全过滤</div><div className="mp-setting-row-sub">DOMPurify 拦截潜在脚本注入</div></div>
               <button type="button" className={`mp-switch ${s.sanitizeHtml ? 'on' : ''}`} onClick={() => updateSettings({ sanitizeHtml: !s.sanitizeHtml })} />
             </div>
+            <div className="mp-setting-row">
+              <div><div className="mp-setting-row-label">本地相关文档推荐</div><div className="mp-setting-row-sub">仅依据标签与标题本地计算，绝不上传</div></div>
+              <button type="button" className={`mp-switch ${s.enableRecommendations ? 'on' : ''}`} onClick={() => updateSettings({ enableRecommendations: !s.enableRecommendations })} />
+            </div>
           </div>
         </div>
       </div>

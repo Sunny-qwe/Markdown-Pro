@@ -36,6 +36,8 @@ export function loadAppState(): AppStateData {
             ? parsed.settings.toolbarOrder
             : INITIAL_STATE.settings.toolbarOrder,
         maxVersionsPerDoc: parsed.settings?.maxVersionsPerDoc ?? 20,
+        dailyNoteTemplate: parsed.settings?.dailyNoteTemplate || INITIAL_STATE.settings.dailyNoteTemplate,
+        enableRecommendations: parsed.settings?.enableRecommendations ?? true,
         showKeyboardHint: false,
       },
     };

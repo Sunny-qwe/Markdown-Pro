@@ -134,9 +134,10 @@ export const FilesScreen: React.FC = () => {
           </button>
         </div>
 
-        {/* Quick V3.0 Tools Strip */}
+        {/* Quick V3.0 / V5.0 Tools Strip */}
         <div className="mp-pills" style={{ marginBottom: 16 }}>
-          <button type="button" className="mp-pill active" onClick={() => push('import-center')}>导入中心</button>
+          <button type="button" className="mp-pill active" onClick={() => push('daily-notes')}>每日笔记</button>
+          <button type="button" className="mp-pill" onClick={() => push('import-center')}>导入中心</button>
           <button type="button" className="mp-pill" onClick={() => push('tasks')}>全局任务</button>
           <button type="button" className="mp-pill" onClick={() => push('attachments')}>附件中心</button>
           <button type="button" className="mp-pill" onClick={() => push('storage-manager')}>存储备份</button>
@@ -396,7 +397,8 @@ export const FolderDetailScreen: React.FC<{ folderId: string }> = ({ folderId })
 };
 
 export const TrashScreen: React.FC = () => {
-  const { state, pop, restoreDoc, permanentlyDeleteDoc } = useApp();
+  const { state, pop, restoreDoc, permanentlyDeleteDoc, emptyTrash } = useApp();
+  const [confirmClear, setConfirmClear] = useState(false);
   const deleted = state.docs.filter((d) => d.deletedAt);
 
   return (
@@ -407,14 +409,42 @@ export const TrashScreen: React.FC = () => {
             <ChevronLeft size={22} />
           </button>
         </div>
-        <div className="mp-nav-title">回收站</div>
-        <div className="mp-nav-side right" />
+        <div className="mp-nav-title">回收站 ({deleted.length})</div>
+        <div className="mp-nav-side right">
+          {deleted.length > 0 && (
+            <button type="button" className="mp-link-btn" style={{ color: '#ef4444', fontSize: 12 }} onClick={() => setConfirmClear(true)}>
+              清空
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="mp-scroll no-tabs" style={{ paddingTop: 14 }}>
         <div className="mp-info-banner">
-          <span>回收站中的文档默认保留 {state.settings.trashRetentionDays} 天，期间可随时恢复。</span>
+          <span>回收站中的文档默认保留 {state.settings.trashRetentionDays} 天，期间可随时恢复且保留原有 ID 与标签。</span>
         </div>
+
+        {confirmClear && (
+          <div className="mp-setting-group" style={{ padding: 12, borderColor: '#ef4444' }}>
+            <div style={{ fontSize: 13, color: '#b91c1c', marginBottom: 8 }}>
+              确定永久清空回收站中的 <strong>{deleted.length} 篇文档</strong>吗？此操作不可撤销。
+            </div>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button type="button" className="mp-secondary-btn" onClick={() => setConfirmClear(false)}>取消</button>
+              <button
+                type="button"
+                className="mp-secondary-btn"
+                style={{ background: '#ef4444', color: '#fff' }}
+                onClick={() => {
+                  emptyTrash();
+                  setConfirmClear(false);
+                }}
+              >
+                确认永久清空
+              </button>
+            </div>
+          </div>
+        )}
 
         {deleted.length === 0 ? (
           <div className="mp-empty">

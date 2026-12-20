@@ -42,7 +42,7 @@ export const SearchScreen: React.FC<{ initialQuery?: string }> = ({ initialQuery
       .filter((d) => {
         if (scope === 'code' && !d.content.includes('```')) return false;
         if (includes.length === 0 && excludes.length === 0) return true;
-        const hay = `${d.title}\n${d.content}\n${d.tags.join(' ')}`.toLowerCase();
+        const hay = `${d.title}\n${(d.aliases || []).join(' ')}\n${d.content}\n${d.tags.join(' ')}`.toLowerCase();
         if (excludes.some((ex) => hay.includes(ex))) return false;
         return includes.every((inc) => hay.includes(inc));
       })

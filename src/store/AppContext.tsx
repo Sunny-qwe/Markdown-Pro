@@ -28,6 +28,11 @@ import {
   StagedImportPlan,
 } from '../engine/importEngine';
 import { toggleTaskCheckboxInMarkdown } from '../engine/markdownEngine';
+import {
+  getLocalDateKey,
+  renderDailyNoteTemplate,
+  rewriteWikiLinksForRename,
+} from '../engine/pkmEngine';
 import { loadAppState, resetAppState, saveAppState } from '../store/storage';
 import { countWords, uid } from '../utils/format';
 import {
@@ -108,6 +113,16 @@ interface AppContextValue {
   closeAllTabs: () => void;
   reorderTabs: (fromIdx: number, toIdx: number) => void;
   markDocSaved: (docId: string) => void;
+  // V5.0 PKM Actions
+  renameDocWithLinkUpdate: (docId: string, newTitle: string) => number;
+  openOrCreateDailyNote: (date?: Date) => DocumentItem;
+  archiveVault: (id: string) => void;
+  restoreVault: (id: string) => void;
+  updateVault: (id: string, patch: Partial<VaultItem>) => void;
+  renameTagGlobal: (oldTag: string, newTag: string) => void;
+  mergeTagsGlobal: (fromTag: string, toTag: string) => number;
+  deleteTagGlobal: (tag: string) => void;
+  emptyTrash: () => void;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -842,6 +857,165 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast('已保存当前文档');
   }, [showToast]);
 
+  // ---- V5.0 PKM Implementations ----
+  const renameDocWithLinkUpdate = useCallback(
+    (docId: string, newTitle: string): number => {
+      const target = state.docs.find((d) => d.id === docId);
+      const cleanNew = newTitle.trim();
+      if (!target || !cleanNew || target.title === cleanNew) return 0;
+      const oldTitle = target.title;
+      let totalRefsUpdated = 0;
+
+      setState((prev) => ({
+        ...prev,
+        docs: prev.docs.map((d) => {
+          if (d.id === docId) {
+            void writeDocToNativeDocuments(cleanNew, d.format, d.content);
+            return { ...d, title: cleanNew, updatedAt: Date.now() };
+          }
+          if (d.deletedAt) return d;
+          const res = rewriteWikiLinksForRename(d.content, oldTitle, cleanNew);
+          if (res.replacedCount > 0) {
+            totalRefsUpdated += res.replacedCount;
+            void writeDocToNativeDocuments(d.title, d.format, res.content);
+            return {
+              ...d,
+              content: res.content,
+              wordCount: countWords(res.content),
+              updatedAt: Date.now(),
+            };
+          }
+          return d;
+        }),
+      }));
+      if (totalRefsUpdated > 0) {
+        showToast(`已重命名并同步更新 ${totalRefsUpdated} 处双向链接`);
+      } else {
+        showToast('文档已重命名');
+      }
+      return totalRefsUpdated;
+    },
+    [state.docs, showToast]
+  );
+
+  const openOrCreateDailyNote = useCallback(
+    (date: Date = new Date()): DocumentItem => {
+      const dateKey = getLocalDateKey(date);
+      const existing = state.docs.find(
+        (d) => !d.deletedAt && (d.dailyDate === dateKey || d.title === `${dateKey} 每日笔记`)
+      );
+      if (existing) {
+        openDoc(existing.id, 'edit');
+        return existing;
+      }
+      const content = renderDailyNoteTemplate(state.settings.dailyNoteTemplate, date);
+      const doc: DocumentItem = {
+        id: uid('daily'),
+        title: `${dateKey} 每日笔记`,
+        content,
+        folderId: state.settings.defaultFolderId,
+        vaultId: state.activeVaultId || 'vault-life',
+        tags: ['每日笔记'],
+        starred: false,
+        format: 'md',
+        dailyDate: dateKey,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        openedAt: Date.now(),
+        deletedAt: null,
+        wordCount: countWords(content),
+        sizeBytes: Math.max(512, new Blob([content]).size),
+      };
+      setState((prev) => ({
+        ...prev,
+        docs: [doc, ...prev.docs],
+        openTabs: prev.openTabs.includes(doc.id) ? prev.openTabs : [...prev.openTabs, doc.id],
+      }));
+      void writeDocToNativeDocuments(doc.title, doc.format, doc.content);
+      setActiveDocId(doc.id);
+      setEditorMode('edit');
+      setStack((prev) => [...prev, { name: 'editor', params: { docId: doc.id } }]);
+      showToast(`已创建 ${dateKey} 每日笔记`);
+      return doc;
+    },
+    [state.docs, state.settings.dailyNoteTemplate, state.settings.defaultFolderId, state.activeVaultId, openDoc, showToast]
+  );
+
+  const archiveVault = useCallback((id: string) => {
+    setState((prev) => ({
+      ...prev,
+      vaults: prev.vaults.map((v) => (v.id === id ? { ...v, archived: true, updatedAt: Date.now() } : v)),
+    }));
+    showToast('空间已安全归档');
+  }, [showToast]);
+
+  const restoreVault = useCallback((id: string) => {
+    setState((prev) => ({
+      ...prev,
+      vaults: prev.vaults.map((v) => (v.id === id ? { ...v, archived: false, updatedAt: Date.now() } : v)),
+    }));
+    showToast('空间已恢复');
+  }, [showToast]);
+
+  const updateVault = useCallback((id: string, patch: Partial<VaultItem>) => {
+    setState((prev) => ({
+      ...prev,
+      vaults: prev.vaults.map((v) => (v.id === id ? { ...v, ...patch, updatedAt: Date.now() } : v)),
+    }));
+  }, []);
+
+  const renameTagGlobal = useCallback((oldTag: string, newTag: string) => {
+    const clean = newTag.trim();
+    if (!clean || oldTag === clean) return;
+    setState((prev) => ({
+      ...prev,
+      docs: prev.docs.map((d) =>
+        d.tags.includes(oldTag)
+          ? { ...d, tags: Array.from(new Set(d.tags.map((t) => (t === oldTag ? clean : t)))), updatedAt: Date.now() }
+          : d
+      ),
+    }));
+    showToast(`已将标签 #${oldTag} 重命名为 #${clean}`);
+  }, [showToast]);
+
+  const mergeTagsGlobal = useCallback((fromTag: string, toTag: string): number => {
+    const cleanTo = toTag.trim();
+    if (!cleanTo || fromTag === cleanTo) return 0;
+    let affected = 0;
+    setState((prev) => ({
+      ...prev,
+      docs: prev.docs.map((d) => {
+        if (!d.tags.includes(fromTag)) return d;
+        affected += 1;
+        return {
+          ...d,
+          tags: Array.from(new Set(d.tags.map((t) => (t === fromTag ? cleanTo : t)))),
+          updatedAt: Date.now(),
+        };
+      }),
+    }));
+    showToast(`已合并 #${fromTag} → #${cleanTo}（影响 ${affected} 篇）`);
+    return affected;
+  }, [showToast]);
+
+  const deleteTagGlobal = useCallback((tag: string) => {
+    setState((prev) => ({
+      ...prev,
+      docs: prev.docs.map((d) =>
+        d.tags.includes(tag) ? { ...d, tags: d.tags.filter((t) => t !== tag) } : d
+      ),
+    }));
+    showToast(`已移除标签 #${tag}`);
+  }, [showToast]);
+
+  const emptyTrash = useCallback(() => {
+    setState((prev) => ({
+      ...prev,
+      docs: prev.docs.filter((d) => !d.deletedAt),
+    }));
+    showToast('回收站已清空');
+  }, [showToast]);
+
   const jumpToOverviewScreen = useCallback((key: string) => {
     setShowNewSheet(false);
     updateSettings({ viewMode: 'iphone' });
@@ -988,6 +1162,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     closeAllTabs,
     reorderTabs,
     markDocSaved,
+    renameDocWithLinkUpdate,
+    openOrCreateDailyNote,
+    archiveVault,
+    restoreVault,
+    updateVault,
+    renameTagGlobal,
+    mergeTagsGlobal,
+    deleteTagGlobal,
+    emptyTrash,
   };
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

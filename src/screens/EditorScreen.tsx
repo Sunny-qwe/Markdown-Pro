@@ -53,6 +53,11 @@ import {
   parseFrontMatter,
   serializeFrontMatter,
 } from '../engine/diffEngine';
+import {
+  computeBacklinks,
+  computeRelatedDocs,
+  resolveWikiTarget,
+} from '../engine/pkmEngine';
 import { htmlToMarkdown } from '../engine/importEngine';
 import { estimateReadingMinutes } from '../utils/format';
 
@@ -80,6 +85,8 @@ export const EditorScreen: React.FC = () => {
     reorderTabs,
     markDocSaved,
     updateSettings,
+    renameDocWithLinkUpdate,
+    createDoc,
   } = useApp();
 
   const doc = state.docs.find((d) => d.id === activeDocId) || state.docs[0];
@@ -116,6 +123,17 @@ export const EditorScreen: React.FC = () => {
   const [activeLine, setActiveLine] = useState(0);
   const [tabMenuId, setTabMenuId] = useState<string | null>(null);
   const [vimMode, setVimMode] = useState<VimMode>('INSERT');
+  const [showBacklinksSheet, setShowBacklinksSheet] = useState(false);
+  const [showWikiPicker, setShowWikiPicker] = useState(false);
+  const [wikiQuery, setWikiQuery] = useState('');
+  const [missingWikiTarget, setMissingWikiTarget] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
+
+  const backlinks = useMemo(() => (doc ? computeBacklinks(doc, state.docs) : []), [doc, state.docs]);
+  const relatedRecs = useMemo(
+    () => (doc && state.settings.enableRecommendations ? computeRelatedDocs(doc, state.docs) : []),
+    [doc, state.docs, state.settings.enableRecommendations]
+  );
 
   const content = doc?.content || '';
   const lineCount = useMemo(() => content.split('\n').length, [content]);
@@ -259,15 +277,18 @@ export const EditorScreen: React.FC = () => {
     applyContentChange(toggleTaskCheckboxInMarkdown(content, idx));
   };
 
-  const handleWikiLink = (target: string) => {
-    const match = state.docs.find(
-      (d) => !d.deletedAt && d.title.toLowerCase() === target.toLowerCase()
-    );
-    if (match) {
-      openDoc(match.id, editorMode === 'edit' ? 'preview' : editorMode);
-      showToast(`已跳转至「${match.title}」`);
+  const handleWikiLink = (rawTarget: string) => {
+    const [targetName, headingName] = rawTarget.split('#');
+    const cleanTarget = (targetName || '').trim();
+    const hits = resolveWikiTarget(state.docs, cleanTarget);
+    if (hits.length === 1) {
+      openDoc(hits[0].id, editorMode === 'edit' ? 'preview' : editorMode);
+      showToast(headingName ? `已跳转至「${hits[0].title} # ${headingName}」` : `已跳转至「${hits[0].title}」`);
+    } else if (hits.length > 1) {
+      showToast(`发现 ${hits.length} 篇同名文档，请通过搜索消歧`);
+      push('search', { q: cleanTarget });
     } else {
-      showToast(`未找到关联文档「${target}」`);
+      setMissingWikiTarget(cleanTarget);
     }
   };
 
@@ -599,9 +620,16 @@ export const EditorScreen: React.FC = () => {
           onClick={updateActiveLineFromCursor}
           onKeyUp={updateActiveLineFromCursor}
           onChange={(e) => {
-            const val = composingRef.current ? e.target.value : expandQuickPhrases(e.target.value);
+            const rawVal = e.target.value;
+            const val = composingRef.current ? rawVal : expandQuickPhrases(rawVal);
             applyContentChange(val);
             updateActiveLineFromCursor();
+            // Trigger live [[ autocomplete picker
+            const pos = e.target.selectionStart || 0;
+            if (!composingRef.current && val.slice(Math.max(0, pos - 2), pos) === '[[') {
+              setWikiQuery('');
+              setShowWikiPicker(true);
+            }
           }}
           onPaste={(e) => {
             if (composingRef.current) return;
@@ -985,16 +1013,44 @@ export const EditorScreen: React.FC = () => {
         <div className="mp-sheet-backdrop" onClick={() => setShowTitleSheet(false)}>
           <div className="mp-sheet" onClick={(e) => e.stopPropagation()}>
             <div className="mp-sheet-handle" />
-            <h3 className="mp-sheet-title">文档信息</h3>
-            <label style={{ display: 'block', fontSize: 12, color: 'var(--mp-text-secondary)', marginBottom: 6 }}>重命名标题</label>
+            <h3 className="mp-sheet-title">文档信息与安全重命名</h3>
+            <label style={{ display: 'block', fontSize: 12, color: 'var(--mp-text-secondary)', marginBottom: 6 }}>重命名标题（自动同步其他文档的 [[引用]]）</label>
+            <div style={{ display: 'flex', gap: 6, marginBottom: 12 }}>
+              <input
+                value={renameDraft || doc.title}
+                onChange={(e) => setRenameDraft(e.target.value)}
+                style={{ flex: 1, minWidth: 0, padding: '10px 12px', borderRadius: 11, border: '1px solid var(--mp-border-strong)', background: 'var(--mp-surface)', fontSize: 14.5, fontWeight: 600 }}
+              />
+              <button
+                type="button"
+                className="mp-secondary-btn"
+                style={{ background: 'var(--mp-gradient-btn)', color: '#fff', flexShrink: 0 }}
+                onClick={() => {
+                  const nextTitle = (renameDraft || doc.title).trim();
+                  if (nextTitle && nextTitle !== doc.title) {
+                    renameDocWithLinkUpdate(doc.id, nextTitle);
+                    setRenameDraft('');
+                  }
+                  setShowTitleSheet(false);
+                }}
+              >
+                应用
+              </button>
+            </div>
+            <label style={{ display: 'block', fontSize: 12, color: 'var(--mp-text-secondary)', marginBottom: 4 }}>文档别名（逗号分隔，支持通过别名搜索和 [[双链]]）</label>
             <input
-              value={doc.title}
-              onChange={(e) => updateDoc(doc.id, { title: e.target.value })}
-              style={{ width: '100%', padding: '10px 12px', borderRadius: 11, border: '1px solid var(--mp-border-strong)', background: 'var(--mp-surface)', fontSize: 15, fontWeight: 600, marginBottom: 12 }}
+              value={(doc.aliases || []).join(', ')}
+              onChange={(e) =>
+                updateDoc(doc.id, {
+                  aliases: e.target.value.split(',').map((s) => s.trim()).filter(Boolean),
+                })
+              }
+              placeholder="如：Quick Start, 入门手册"
+              style={{ width: '100%', padding: '9px 12px', borderRadius: 11, border: '1px solid var(--mp-border-strong)', background: 'var(--mp-surface)', fontSize: 13, marginBottom: 12 }}
             />
             <div className="mp-setting-group">
               <div className="mp-setting-row"><span className="mp-setting-row-label">字数统计</span><span>{doc.wordCount} 字</span></div>
-              <div className="mp-setting-row"><span className="mp-setting-row-label">行数 / 预计阅读</span><span>{lineCount} 行 · {readingMinutes} 分钟</span></div>
+              <div className="mp-setting-row"><span className="mp-setting-row-label">反向引用数</span><span>{backlinks.length} 篇</span></div>
               <div className="mp-setting-row"><span className="mp-setting-row-label">当前主题</span><span className="mp-badge blue">{activeTheme.displayName}</span></div>
             </div>
             <button type="button" className="mp-sheet-cancel" onClick={() => setShowTitleSheet(false)}>完成</button>
@@ -1008,6 +1064,9 @@ export const EditorScreen: React.FC = () => {
           <div className="mp-sheet" onClick={(e) => e.stopPropagation()}>
             <div className="mp-sheet-handle" />
             <h3 className="mp-sheet-title">编辑器操作</h3>
+            <button type="button" className="mp-sheet-option" onClick={() => { setShowMoreSheet(false); setShowBacklinksSheet(true); }}>
+              <Link2 size={18} color="#7c5df7" /> 反向引用 ({backlinks.length}) 与相关推荐
+            </button>
             <button type="button" className="mp-sheet-option" onClick={() => { setShowMoreSheet(false); setShowPalette(true); }}>
               <Command size={18} color="#5b7cfa" /> 全局命令面板 (⌘K)
             </button>
@@ -1167,6 +1226,134 @@ export const EditorScreen: React.FC = () => {
               </div>
             ))}
             <button type="button" className="mp-sheet-cancel" onClick={() => setShowAnnSheet(false)}>关闭</button>
+          </div>
+        </div>
+      )}
+
+      {/* V5.0 Live [[ Wiki Link Autocomplete Picker */}
+      {showWikiPicker && (
+        <div className="mp-sheet-backdrop" onClick={() => setShowWikiPicker(false)}>
+          <div className="mp-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="mp-sheet-handle" />
+            <h3 className="mp-sheet-title">插入双向链接 [[ ]]</h3>
+            <div className="mp-search-box" style={{ marginBottom: 10 }}>
+              <Search size={15} />
+              <input value={wikiQuery} onChange={(e) => setWikiQuery(e.target.value)} placeholder="按标题或别名搜索..." autoFocus />
+            </div>
+            {state.docs
+              .filter((d) => !d.deletedAt && d.id !== doc.id)
+              .filter((d) => {
+                const kw = wikiQuery.trim().toLowerCase();
+                if (!kw) return true;
+                return d.title.toLowerCase().includes(kw) || (d.aliases || []).some((a) => a.toLowerCase().includes(kw));
+              })
+              .slice(0, 8)
+              .map((target) => (
+                <button
+                  key={target.id}
+                  type="button"
+                  className="mp-sheet-option"
+                  onClick={() => {
+                    insertSnippet(`${target.title}]]`);
+                    setShowWikiPicker(false);
+                    showToast(`已插入 [[${target.title}]]`);
+                  }}
+                >
+                  <Link2 size={16} color="#7c5df7" />
+                  <div style={{ flex: 1, textAlign: 'left' }}>
+                    <div>{target.title}</div>
+                    {target.aliases && target.aliases.length > 0 && (
+                      <div style={{ fontSize: 11, color: 'var(--mp-text-tertiary)' }}>别名：{target.aliases.join(', ')}</div>
+                    )}
+                  </div>
+                </button>
+              ))}
+            <button type="button" className="mp-sheet-cancel" onClick={() => setShowWikiPicker(false)}>取消</button>
+          </div>
+        </div>
+      )}
+
+      {/* V5.0 Backlinks & Local Recommendations Sheet */}
+      {showBacklinksSheet && (
+        <div className="mp-sheet-backdrop" onClick={() => setShowBacklinksSheet(false)}>
+          <div className="mp-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="mp-sheet-handle" />
+            <h3 className="mp-sheet-title">反向引用与相关推荐</h3>
+
+            <div className="mp-section-head"><h3>反向引用 ({backlinks.length})</h3></div>
+            {backlinks.length === 0 ? (
+              <div className="mp-empty" style={{ padding: '12px 0' }}>暂无其他文档链接到当前文档</div>
+            ) : (
+              <div className="mp-card-list">
+                {backlinks.map((bl) => (
+                  <button key={bl.sourceDocId} type="button" className="mp-row-card" onClick={() => { setShowBacklinksSheet(false); openDoc(bl.sourceDocId, 'preview'); }}>
+                    <div className="mp-row-main">
+                      <div className="mp-row-title">{bl.sourceTitle} <span className="mp-badge purple">×{bl.count}</span></div>
+                      <div className="mp-row-sub">{bl.snippet}</div>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div className="mp-section-head" style={{ marginTop: 12 }}>
+              <h3>相关文档（系统建议）</h3>
+            </div>
+            {relatedRecs.length === 0 ? (
+              <div className="mp-empty" style={{ padding: '12px 0' }}>暂无新的关联建议</div>
+            ) : (
+              <div className="mp-card-list">
+                {relatedRecs.map((rec) => (
+                  <div key={rec.docId} className="mp-row-card">
+                    <div className="mp-row-main">
+                      <div className="mp-row-title">{rec.title}</div>
+                      <div className="mp-row-sub">{rec.reason}</div>
+                    </div>
+                    <button
+                      type="button"
+                      className="mp-secondary-btn"
+                      style={{ fontSize: 11.5, padding: '5px 8px' }}
+                      onClick={() => {
+                        insertSnippet(`[[${rec.title}]]`);
+                        setShowBacklinksSheet(false);
+                        showToast(`已建立双链 [[${rec.title}]]`);
+                      }}
+                    >
+                      + 链接
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+            <button type="button" className="mp-sheet-cancel" onClick={() => setShowBacklinksSheet(false)}>关闭</button>
+          </div>
+        </div>
+      )}
+
+      {/* V5.0 Create Missing WikiLink Target Prompt */}
+      {missingWikiTarget && (
+        <div className="mp-sheet-backdrop" onClick={() => setMissingWikiTarget(null)}>
+          <div className="mp-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="mp-sheet-handle" />
+            <h3 className="mp-sheet-title">文档不存在</h3>
+            <p style={{ fontSize: 13.5, textAlign: 'center', color: 'var(--mp-text-secondary)', margin: '0 0 14px' }}>
+              目标文档「<strong>{missingWikiTarget}</strong>」尚未创建，是否立即新建并打开？
+            </p>
+            <button
+              type="button"
+              className="mp-primary-cta"
+              onClick={() => {
+                const newDoc = createDoc({
+                  title: missingWikiTarget,
+                  content: `# ${missingWikiTarget}\n\n关联文档：[[${doc.title}]]\n`,
+                });
+                setMissingWikiTarget(null);
+                openDoc(newDoc.id, 'edit');
+              }}
+            >
+              立即创建「{missingWikiTarget}」
+            </button>
+            <button type="button" className="mp-sheet-cancel" onClick={() => setMissingWikiTarget(null)}>取消</button>
           </div>
         </div>
       )}

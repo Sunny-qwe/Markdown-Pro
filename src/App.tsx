@@ -36,6 +36,7 @@ import {
   QuickPhrasesScreen,
   StorageManagerScreen,
 } from './screens/AdvancedScreens';
+import { DailyNotesScreen } from './screens/DailyNotesScreen';
 
 const ROOT_TAB_ROUTES = new Set(['files', 'favorites', 'vaults', 'search', 'settings']);
 
@@ -76,6 +77,8 @@ const AppContent: React.FC = () => {
         return <QuickPhrasesScreen />;
       case 'storage-manager':
         return <StorageManagerScreen />;
+      case 'daily-notes':
+        return <DailyNotesScreen />;
       case 'editor':
         return <EditorScreen />;
       case 'favorites':

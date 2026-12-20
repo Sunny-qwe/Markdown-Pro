@@ -11,6 +11,7 @@ export type RouteName =
   | 'health-check'
   | 'quick-phrases'
   | 'storage-manager'
+  | 'daily-notes'
   | 'annotations'
   | 'editor'
   | 'favorites'
@@ -77,6 +78,10 @@ export interface DocumentItem {
   readingProgress?: number; // 0-100
   cursorPos?: number;
   scrollTop?: number;
+  // V5.0 PKM fields
+  aliases?: string[];
+  status?: string;
+  dailyDate?: string; // local YYYY-MM-DD
 }
 
 export interface DocumentVersion {
@@ -153,6 +158,8 @@ export interface VaultItem {
   icon: 'book' | 'home' | 'grad' | 'code' | 'sparkles' | 'layers';
   color: string;
   docCountBase?: number;
+  archived?: boolean;
+  defaultTemplateId?: string;
   createdAt: number;
   updatedAt: number;
 }
@@ -299,6 +306,9 @@ export interface AppSettings {
     fontSize: number;
   };
   appLockEnabled: boolean;
+  // V5.0 PKM Settings
+  dailyNoteTemplate: string;
+  enableRecommendations: boolean;
   syncProvider: 'local' | 'icloud' | 'webdav';
   webdavUrl: string;
   webdavUser: string;

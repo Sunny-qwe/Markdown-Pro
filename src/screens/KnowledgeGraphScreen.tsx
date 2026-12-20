@@ -1,7 +1,16 @@
 import React, { useMemo, useState } from 'react';
-import { ChevronLeft, MoreHorizontal, ZoomIn, ZoomOut, Maximize2, Filter, ArrowUpRight } from 'lucide-react';
+import {
+  ChevronLeft,
+  ZoomIn,
+  ZoomOut,
+  Maximize2,
+  Filter,
+  ArrowUpRight,
+  Search,
+  EyeOff,
+} from 'lucide-react';
 import { useApp } from '../store/AppContext';
-import { extractWikiLinks } from '../utils/format';
+import { parseWikiLinks, resolveWikiTarget } from '../engine/pkmEngine';
 
 interface GraphNode {
   id: string;
@@ -12,99 +21,149 @@ interface GraphNode {
   r: number;
   kind: 'center' | 'doc' | 'tag';
   docId?: string;
+  color: string;
 }
 
 export const KnowledgeGraphScreen: React.FC = () => {
-  const { state, pop, openDoc } = useApp();
+  const { state, activeDocId, pop, openDoc } = useApp();
+  const [graphScope, setGraphScope] = useState<'global' | 'vault' | 'local'>('global');
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [dragging, setDragging] = useState<{ x: number; y: number; px: number; py: number } | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [showTags, setShowTags] = useState(false);
+  const [hideOrphans, setHideOrphans] = useState(false);
+  const [query, setQuery] = useState('');
 
   const { nodes, edges } = useMemo(() => {
-    const activeDocs = state.docs.filter((d) => !d.deletedAt);
+    const allActive = state.docs.filter((d) => !d.deletedAt);
     const centerX = 185;
     const centerY = 230;
-    const radius = 122;
 
-    const list: GraphNode[] = [
-      {
-        id: 'center-mp',
-        label: 'Markdown Pro',
-        x: centerX,
-        y: centerY,
-        r: 44,
-        kind: 'center',
-        docId: 'doc-guide',
-      },
-    ];
+    // Build real link edges from actual [[wiki links]] (resolves title + aliases)
+    const realEdges: Array<{ from: string; to: string }> = [];
+    const seenEdges = new Set<string>();
+    const linkedDocIds = new Set<string>();
 
-    const satLabels = [
-      { key: 'doc-theme-guide', label: '主题', matchTitle: '主题使用指南' },
-      { key: 'doc-typora-import', label: 'Typora', matchTitle: 'Typora 主题导入' },
-      { key: 'doc-advanced', label: '知识库', matchTitle: 'Markdown 进阶指南' },
-      { key: 'doc-ios-dev', label: '开发', matchTitle: 'iOS 开发笔记' },
-      { key: 'doc-travel', label: '随笔', matchTitle: '旅行计划' },
-      { key: 'doc-custom-theme', label: '写作', matchTitle: '自定义主题教程' },
-    ];
-
-    const links: Array<{ from: string; to: string }> = [];
-
-    satLabels.forEach((sat, idx) => {
-      const angle = (idx / satLabels.length) * Math.PI * 2 - Math.PI / 2;
-      const doc = activeDocs.find((d) => d.id === sat.key || d.title === sat.matchTitle);
-      const id = doc ? doc.id : sat.key;
-      list.push({
-        id,
-        label: sat.label,
-        subLabel: doc?.title,
-        x: centerX + Math.cos(angle) * radius,
-        y: centerY + Math.sin(angle) * radius,
-        r: 28,
-        kind: 'doc',
-        docId: doc?.id,
-      });
-      links.push({ from: 'center-mp', to: id });
-    });
-
-    // Extra doc cross-links from actual [[wiki links]]
-    activeDocs.forEach((d) => {
-      const targets = extractWikiLinks(d.content);
-      targets.forEach((t) => {
-        const targetDoc = activeDocs.find((x) => x.title === t);
-        if (targetDoc && targetDoc.id !== d.id) {
-          const fromExists = list.some((n) => n.id === d.id);
-          const toExists = list.some((n) => n.id === targetDoc.id);
-          if (fromExists && toExists) {
-            links.push({ from: d.id, to: targetDoc.id });
+    for (const d of allActive) {
+      const links = parseWikiLinks(d.content);
+      for (const lk of links) {
+        const hits = resolveWikiTarget(allActive, lk.target);
+        if (hits.length === 1 && hits[0].id !== d.id) {
+          const key = `${d.id}->${hits[0].id}`;
+          if (!seenEdges.has(key)) {
+            seenEdges.add(key);
+            realEdges.push({ from: d.id, to: hits[0].id });
+            linkedDocIds.add(d.id);
+            linkedDocIds.add(hits[0].id);
           }
         }
-      });
-    });
-
-    if (showTags) {
-      const tagSet = new Set<string>();
-      activeDocs.forEach((d) => d.tags.slice(0, 1).forEach((t) => tagSet.add(t)));
-      Array.from(tagSet).slice(0, 4).forEach((tag, idx) => {
-        const angle = (idx / 4) * Math.PI * 2 + 0.4;
-        const tid = `tag-${tag}`;
-        list.push({
-          id: tid,
-          label: `#${tag}`,
-          x: centerX + Math.cos(angle) * 168,
-          y: centerY + Math.sin(angle) * 168,
-          r: 20,
-          kind: 'tag',
-        });
-        links.push({ from: list[1 + (idx % 5)].id, to: tid });
-      });
+      }
     }
 
-    return { nodes: list, edges: links };
-  }, [state.docs, showTags]);
+    // Scope filtering
+    let visibleDocs = allActive;
+    if (graphScope === 'vault') {
+      visibleDocs = allActive.filter((d) => d.vaultId === state.activeVaultId);
+    } else if (graphScope === 'local') {
+      const focusId = selectedId || activeDocId || allActive[0]?.id;
+      const neighbors = new Set<string>([focusId]);
+      realEdges.forEach((e) => {
+        if (e.from === focusId) neighbors.add(e.to);
+        if (e.to === focusId) neighbors.add(e.from);
+      });
+      visibleDocs = allActive.filter((d) => neighbors.has(d.id));
+    }
+
+    if (hideOrphans) {
+      visibleDocs = visibleDocs.filter((d) => linkedDocIds.has(d.id));
+    }
+
+    // Limit max rendered nodes on phone for buttery 60fps
+    visibleDocs = visibleDocs.slice(0, 48);
+
+    const visibleIds = new Set(visibleDocs.map((d) => d.id));
+    const filteredEdges = realEdges.filter((e) => visibleIds.has(e.from) && visibleIds.has(e.to));
+
+    // Place most connected node at center, others in clean concentric rings
+    const degree = new Map<string, number>();
+    filteredEdges.forEach((e) => {
+      degree.set(e.from, (degree.get(e.from) || 0) + 1);
+      degree.set(e.to, (degree.get(e.to) || 0) + 1);
+    });
+    const sorted = [...visibleDocs].sort((a, b) => (degree.get(b.id) || 0) - (degree.get(a.id) || 0));
+
+    const vaultColor = (vid: string) =>
+      state.vaults.find((v) => v.id === vid)?.color || '#6c5ce7';
+
+    const list: GraphNode[] = [];
+    sorted.forEach((d, idx) => {
+      if (idx === 0) {
+        list.push({
+          id: d.id,
+          label: d.title.length > 10 ? d.title.slice(0, 9) + '…' : d.title,
+          subLabel: d.title,
+          x: centerX,
+          y: centerY,
+          r: 36,
+          kind: 'center',
+          docId: d.id,
+          color: vaultColor(d.vaultId),
+        });
+      } else {
+        const ring = idx <= 7 ? 1 : 2;
+        const ringCount = ring === 1 ? Math.min(7, sorted.length - 1) : Math.max(1, sorted.length - 8);
+        const posInRing = ring === 1 ? idx - 1 : idx - 8;
+        const radius = ring === 1 ? 116 : 168;
+        const angle = (posInRing / ringCount) * Math.PI * 2 - Math.PI / 2 + (ring === 2 ? 0.3 : 0);
+        list.push({
+          id: d.id,
+          label: d.title.length > 7 ? d.title.slice(0, 6) + '…' : d.title,
+          subLabel: d.title,
+          x: centerX + Math.cos(angle) * radius,
+          y: centerY + Math.sin(angle) * radius,
+          r: 25,
+          kind: 'doc',
+          docId: d.id,
+          color: vaultColor(d.vaultId),
+        });
+      }
+    });
+
+    const allEdges = [...filteredEdges];
+
+    if (showTags && visibleDocs.length > 0) {
+      const tagMap = new Map<string, string[]>();
+      visibleDocs.forEach((d) =>
+        d.tags.slice(0, 2).forEach((t) => {
+          const arr = tagMap.get(t) || [];
+          arr.push(d.id);
+          tagMap.set(t, arr);
+        })
+      );
+      Array.from(tagMap.entries())
+        .slice(0, 6)
+        .forEach(([tag, docIds], idx, arr) => {
+          const angle = (idx / arr.length) * Math.PI * 2 + 0.25;
+          const tid = `tag-${tag}`;
+          list.push({
+            id: tid,
+            label: `#${tag}`,
+            x: centerX + Math.cos(angle) * 185,
+            y: centerY + Math.sin(angle) * 185,
+            r: 18,
+            kind: 'tag',
+            color: '#7c5df7',
+          });
+          docIds.forEach((did) => allEdges.push({ from: did, to: tid }));
+        });
+    }
+
+    return { nodes: list, edges: allEdges };
+  }, [state.docs, state.vaults, state.activeVaultId, graphScope, selectedId, activeDocId, showTags, hideOrphans]);
 
   const selectedNode = nodes.find((n) => n.id === selectedId);
+  const q = query.trim().toLowerCase();
 
   return (
     <div
@@ -119,16 +178,29 @@ export const KnowledgeGraphScreen: React.FC = () => {
             <ChevronLeft size={22} />
           </button>
         </div>
-        <div className="mp-nav-title">知识图谱</div>
+        <div className="mp-nav-title">知识图谱 ({nodes.filter((n) => n.kind !== 'tag').length})</div>
         <div className="mp-nav-side right">
           <button
             type="button"
             className="mp-icon-btn"
-            title="显示/隐藏标签节点"
-            onClick={() => setShowTags((v) => !v)}
+            title="隐藏/显示孤立节点"
+            onClick={() => setHideOrphans((v) => !v)}
           >
-            <MoreHorizontal size={20} />
+            <EyeOff size={17} color={hideOrphans ? '#5b7cfa' : undefined} />
           </button>
+        </div>
+      </div>
+
+      {/* Scope Switcher + Search */}
+      <div style={{ padding: '4px 12px 6px', display: 'grid', gap: 6, flexShrink: 0 }}>
+        <div className="mp-segmented" style={{ marginBottom: 0 }}>
+          <button type="button" className={`mp-seg-btn ${graphScope === 'global' ? 'active-blue' : ''}`} onClick={() => setGraphScope('global')}>全局</button>
+          <button type="button" className={`mp-seg-btn ${graphScope === 'vault' ? 'active-blue' : ''}`} onClick={() => setGraphScope('vault')}>当前空间</button>
+          <button type="button" className={`mp-seg-btn ${graphScope === 'local' ? 'active-blue' : ''}`} onClick={() => setGraphScope('local')}>局部关系</button>
+        </div>
+        <div className="mp-search-box" style={{ height: 34, marginBottom: 0, background: 'rgba(255,255,255,0.8)' }}>
+          <Search size={14} />
+          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索并高亮节点..." style={{ fontSize: 12.5 }} />
         </div>
       </div>
 
@@ -146,45 +218,23 @@ export const KnowledgeGraphScreen: React.FC = () => {
         }}
         onPointerMove={(e) => {
           if (!dragging) return;
-          setPan({
-            x: dragging.px + (e.clientX - dragging.x),
-            y: dragging.py + (e.clientY - dragging.y),
-          });
+          setPan({ x: dragging.px + (e.clientX - dragging.x), y: dragging.py + (e.clientY - dragging.y) });
         }}
         onPointerUp={() => setDragging(null)}
         onPointerLeave={() => setDragging(null)}
       >
-        <svg
-          width="100%"
-          height="100%"
-          viewBox="0 0 370 500"
-          style={{ display: 'block' }}
-        >
-          <defs>
-            <linearGradient id="mpCenterGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-              <stop offset="0%" stopColor="#6c85ff" />
-              <stop offset="100%" stopColor="#9462ff" />
-            </linearGradient>
-            <filter id="mpGlow" x="-40%" y="-40%" width="180%" height="180%">
-              <feDropShadow dx="0" dy="6" stdDeviation="10" floodColor="#7c5df7" floodOpacity="0.34" />
-            </filter>
-            <filter id="mpSoft" x="-30%" y="-30%" width="160%" height="160%">
-              <feDropShadow dx="0" dy="3" stdDeviation="6" floodColor="#5b7cfa" floodOpacity="0.16" />
-            </filter>
-          </defs>
-
+        <svg width="100%" height="100%" viewBox="0 0 370 460" style={{ display: 'block' }}>
           <g transform={`translate(${185 + pan.x}, ${230 + pan.y}) scale(${zoom}) translate(-185, -230)`}>
-            {/* Subtle concentric rings */}
-            <circle cx={185} cy={230} r={122} fill="none" stroke="rgba(124,93,247,0.12)" strokeDasharray="4 6" />
+            <circle cx={185} cy={230} r={116} fill="none" stroke="rgba(124,93,247,0.12)" strokeDasharray="4 6" />
             <circle cx={185} cy={230} r={168} fill="none" stroke="rgba(91,124,250,0.08)" />
 
-            {/* Edges */}
+            {/* Edges with directional coloring when a node is selected */}
             {edges.map((edge, idx) => {
               const a = nodes.find((n) => n.id === edge.from);
               const b = nodes.find((n) => n.id === edge.to);
               if (!a || !b) return null;
-              const isHighlighted =
-                selectedId && (edge.from === selectedId || edge.to === selectedId);
+              const isOut = selectedId && edge.from === selectedId;
+              const isIn = selectedId && edge.to === selectedId;
               return (
                 <line
                   key={idx}
@@ -192,8 +242,8 @@ export const KnowledgeGraphScreen: React.FC = () => {
                   y1={a.y}
                   x2={b.x}
                   y2={b.y}
-                  stroke={isHighlighted ? '#7c5df7' : 'rgba(130, 140, 210, 0.42)'}
-                  strokeWidth={isHighlighted ? 2.4 : 1.4}
+                  stroke={isOut ? '#5b7cfa' : isIn ? '#10b981' : 'rgba(130, 140, 210, 0.38)'}
+                  strokeWidth={isOut || isIn ? 2.5 : 1.3}
                 />
               );
             })}
@@ -201,70 +251,33 @@ export const KnowledgeGraphScreen: React.FC = () => {
             {/* Nodes */}
             {nodes.map((node) => {
               const isSelected = selectedId === node.id;
+              const isSearchHit = q && (node.subLabel || node.label).toLowerCase().includes(q);
               if (node.kind === 'center') {
                 return (
-                  <g
-                    key={node.id}
-                    style={{ cursor: 'pointer' }}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setSelectedId(node.id);
-                    }}
-                  >
-                    <circle
-                      cx={node.x}
-                      cy={node.y}
-                      r={node.r}
-                      fill="url(#mpCenterGrad)"
-                      filter="url(#mpGlow)"
-                    />
-                    <text
-                      x={node.x}
-                      y={node.y - 4}
-                      textAnchor="middle"
-                      fill="#fff"
-                      fontSize="12"
-                      fontWeight="800"
-                    >
-                      Markdown
-                    </text>
-                    <text
-                      x={node.x}
-                      y={node.y + 12}
-                      textAnchor="middle"
-                      fill="#fff"
-                      fontSize="12"
-                      fontWeight="800"
-                    >
-                      Pro
+                  <g key={node.id} style={{ cursor: 'pointer' }} onClick={(e) => { e.stopPropagation(); setSelectedId(node.id); }}>
+                    <circle cx={node.x} cy={node.y} r={node.r} fill={node.color} stroke={isSelected || isSearchHit ? '#f59e0b' : 'rgba(255,255,255,0.6)'} strokeWidth={isSelected || isSearchHit ? 3.5 : 2} />
+                    <text x={node.x} y={node.y + 4} textAnchor="middle" fill="#fff" fontSize="10.5" fontWeight="800">
+                      {node.label}
                     </text>
                   </g>
                 );
               }
               return (
-                <g
-                  key={node.id}
-                  style={{ cursor: 'pointer' }}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setSelectedId(node.id);
-                  }}
-                >
+                <g key={node.id} style={{ cursor: 'pointer' }} onClick={(e) => { e.stopPropagation(); setSelectedId(node.id); }}>
                   <circle
                     cx={node.x}
                     cy={node.y}
                     r={node.r}
                     fill={node.kind === 'tag' ? '#efeaff' : '#ffffff'}
-                    stroke={isSelected ? '#7c5df7' : 'rgba(116,98,252,0.22)'}
-                    strokeWidth={isSelected ? 2.5 : 1.4}
-                    filter="url(#mpSoft)"
+                    stroke={isSearchHit ? '#f59e0b' : isSelected ? '#7c5df7' : node.color}
+                    strokeWidth={isSelected || isSearchHit ? 3 : 1.6}
                   />
                   <text
                     x={node.x}
-                    y={node.y + 4}
+                    y={node.y + 3.5}
                     textAnchor="middle"
                     fill={node.kind === 'tag' ? '#6d28d9' : '#2a2f4a'}
-                    fontSize={node.kind === 'tag' ? '10' : '11.5'}
+                    fontSize={node.kind === 'tag' ? '9' : '9.5'}
                     fontWeight="700"
                   >
                     {node.label}
@@ -275,96 +288,40 @@ export const KnowledgeGraphScreen: React.FC = () => {
           </g>
         </svg>
 
-        {/* Bottom-right Floating Controls */}
-        <div
-          style={{
-            position: 'absolute',
-            right: 14,
-            bottom: selectedNode ? 92 : 20,
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 8,
-            transition: 'bottom 0.2s ease',
-          }}
-        >
-          <button
-            type="button"
-            className="mp-icon-btn"
-            style={{
-              background: showTags ? 'var(--mp-purple)' : '#fff',
-              color: showTags ? '#fff' : '#3a405c',
-              boxShadow: 'var(--mp-shadow-md)',
-            }}
-            title="按标签筛选"
-            onClick={() => setShowTags((v) => !v)}
-          >
-            <Filter size={16} />
+        {/* Legend */}
+        <div style={{ position: 'absolute', left: 12, bottom: selectedNode ? 92 : 16, display: 'flex', gap: 10, fontSize: 10.5, color: '#475569', background: 'rgba(255,255,255,0.82)', padding: '5px 9px', borderRadius: 99 }}>
+          <span><b style={{ color: '#5b7cfa' }}>—</b> 出链</span>
+          <span><b style={{ color: '#10b981' }}>—</b> 入链</span>
+        </div>
+
+        {/* Floating Zoom/Filter Controls */}
+        <div style={{ position: 'absolute', right: 14, bottom: selectedNode ? 92 : 16, display: 'flex', flexDirection: 'column', gap: 7 }}>
+          <button type="button" className="mp-icon-btn" style={{ background: showTags ? 'var(--mp-purple)' : '#fff', color: showTags ? '#fff' : '#3a405c', boxShadow: 'var(--mp-shadow-md)' }} title="标签节点" onClick={() => setShowTags((v) => !v)}>
+            <Filter size={15} />
           </button>
-          <button
-            type="button"
-            className="mp-icon-btn"
-            style={{ background: '#fff', color: '#3a405c', boxShadow: 'var(--mp-shadow-md)' }}
-            title="放大"
-            onClick={() => setZoom((z) => Math.min(1.9, z + 0.18))}
-          >
-            <ZoomIn size={16} />
+          <button type="button" className="mp-icon-btn" style={{ background: '#fff', color: '#3a405c', boxShadow: 'var(--mp-shadow-md)' }} onClick={() => setZoom((z) => Math.min(2, z + 0.2))}>
+            <ZoomIn size={15} />
           </button>
-          <button
-            type="button"
-            className="mp-icon-btn"
-            style={{ background: '#fff', color: '#3a405c', boxShadow: 'var(--mp-shadow-md)' }}
-            title="缩小"
-            onClick={() => setZoom((z) => Math.max(0.65, z - 0.18))}
-          >
-            <ZoomOut size={16} />
+          <button type="button" className="mp-icon-btn" style={{ background: '#fff', color: '#3a405c', boxShadow: 'var(--mp-shadow-md)' }} onClick={() => setZoom((z) => Math.max(0.6, z - 0.2))}>
+            <ZoomOut size={15} />
           </button>
-          <button
-            type="button"
-            className="mp-icon-btn"
-            style={{ background: '#fff', color: '#3a405c', boxShadow: 'var(--mp-shadow-md)' }}
-            title="重置视图"
-            onClick={() => {
-              setZoom(1);
-              setPan({ x: 0, y: 0 });
-            }}
-          >
-            <Maximize2 size={15} />
+          <button type="button" className="mp-icon-btn" style={{ background: '#fff', color: '#3a405c', boxShadow: 'var(--mp-shadow-md)' }} onClick={() => { setZoom(1); setPan({ x: 0, y: 0 }); }}>
+            <Maximize2 size={14} />
           </button>
         </div>
 
-        {/* Selected Node Detail Card */}
         {selectedNode && (
-          <div
-            style={{
-              position: 'absolute',
-              left: 14,
-              right: 14,
-              bottom: 16,
-              background: '#fff',
-              borderRadius: 16,
-              padding: '12px 14px',
-              boxShadow: 'var(--mp-shadow-lg)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 10,
-            }}
-          >
-            <div>
-              <div style={{ fontSize: 14.5, fontWeight: 700, color: '#181c32' }}>
+          <div style={{ position: 'absolute', left: 12, right: 12, bottom: 14, background: '#fff', borderRadius: 15, padding: '11px 13px', boxShadow: 'var(--mp-shadow-lg)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontSize: 14, fontWeight: 700, color: '#181c32', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                 {selectedNode.subLabel || selectedNode.label}
               </div>
-              <div style={{ fontSize: 11.5, color: '#68708a', marginTop: 2 }}>
-                {selectedNode.kind === 'tag' ? '标签节点' : '点击跳转到对应 Markdown 文档'}
+              <div style={{ fontSize: 11, color: '#68708a', marginTop: 2 }}>
+                出链 {edges.filter((e) => e.from === selectedNode.id).length} · 入链 {edges.filter((e) => e.to === selectedNode.id).length}
               </div>
             </div>
             {selectedNode.docId && (
-              <button
-                type="button"
-                className="mp-secondary-btn"
-                style={{ background: 'var(--mp-gradient-btn)', color: '#fff' }}
-                onClick={() => openDoc(selectedNode.docId!, 'preview')}
-              >
+              <button type="button" className="mp-secondary-btn" style={{ background: 'var(--mp-gradient-btn)', color: '#fff', flexShrink: 0 }} onClick={() => openDoc(selectedNode.docId!, 'preview')}>
                 打开 <ArrowUpRight size={14} />
               </button>
             )}

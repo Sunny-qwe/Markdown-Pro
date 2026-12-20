@@ -16,6 +16,7 @@ import { useApp } from '../store/AppContext';
 import { buildExportHtml, renderMarkdownToHtml } from '../engine/markdownEngine';
 import { formatBytes } from '../utils/format';
 import { exportBinaryBlob, exportPdfOrPrint, exportTextFile } from '../services/nativeBridge';
+import { buildDocxBlob } from '../engine/docxEngine';
 
 export const TemplatesScreen: React.FC = () => {
   const { state, pop, createDoc, openDoc, showToast } = useApp();
@@ -378,6 +379,29 @@ export const ExportScreen: React.FC<{ docId?: string }> = ({ docId }) => {
   const doc = state.docs.find((d) => d.id === (docId || activeDocId)) || state.docs[0];
   const pdf = state.settings.pdfSettings;
   const [showPreviewFrame, setShowPreviewFrame] = useState(false);
+  const [exportingDocx, setExportingDocx] = useState(false);
+
+  const handleExportDocx = async () => {
+    if (exportingDocx) return;
+    setExportingDocx(true);
+    try {
+      const { blob, hasSpecialFallback } = await buildDocxBlob(doc.title, doc.content, pdf);
+      const mode = await exportBinaryBlob(`${doc.title}.docx`, blob);
+      if (hasSpecialFallback) {
+        showToast(
+          mode === 'shared'
+            ? '已分享 Word 文档（公式/Mermaid 已保留为源码块）'
+            : '已导出 .docx（公式/Mermaid 已保留为源码块）'
+        );
+      } else {
+        showToast(mode === 'shared' ? '已调起系统分享保存 Word (.docx)' : '已导出标准 Word (.docx)');
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? `DOCX 导出失败：${err.message}` : 'DOCX 导出失败，请重试');
+    } finally {
+      setExportingDocx(false);
+    }
+  };
 
   const patchPdf = (patch: Partial<typeof pdf>) =>
     updateSettings({ pdfSettings: { ...pdf, ...patch } });
@@ -532,6 +556,15 @@ export const ExportScreen: React.FC<{ docId?: string }> = ({ docId }) => {
           <button type="button" className="mp-row-card" onClick={handleExportPdf}>
             <span className="mp-row-icon-box" style={{ background: '#fff1f2', color: '#e11d48' }}><Printer size={20} /></span>
             <div className="mp-row-main"><div className="mp-row-title">导出 PDF（{pdf.paperSize} · {pdf.orientation === 'portrait' ? '纵向' : '横向'}）</div><div className="mp-row-sub">长代码自动换行 · 表格不裁切 · 调起系统打印</div></div>
+            <Download size={17} color="var(--mp-text-tertiary)" />
+          </button>
+
+          <button type="button" className="mp-row-card" onClick={handleExportDocx} disabled={exportingDocx}>
+            <span className="mp-row-icon-box" style={{ background: '#e0e7ff', color: '#2563eb' }}><FileText size={20} /></span>
+            <div className="mp-row-main">
+              <div className="mp-row-title">{exportingDocx ? '正在生成 Word (.docx)...' : '导出 Word (.docx)'}</div>
+              <div className="mp-row-sub">标准 OOXML · 兼容 Word / WPS / Pages · 含图片表格与页码</div>
+            </div>
             <Download size={17} color="var(--mp-text-tertiary)" />
           </button>
 

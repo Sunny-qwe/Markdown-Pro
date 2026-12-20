@@ -20,7 +20,7 @@
 | 专业查找替换（大小写 `Aa` / 全字 `ab` / 正则 `.*` 错误提示 / 匹配计数 / 上下一个 / 单个与全部替换） | ✅ 已完成 | `EditorScreen.tsx` |
 | 专业 PDF 导出与预览（A4/A5/Letter、纵横方向、页边距、标题、TOC、页眉页脚、字号、长代码自动换行、`<iframe>` 导出前预览） | ✅ 已完成（调起 iOS 系统打印另存 PDF） | `ToolsScreens.tsx`, `markdownEngine.ts` |
 | 编辑器设置中心 | ✅ 已完成 | `SettingsScreen.tsx` |
-| DOCX 原生导出 | ⏳ 暂未实现（避免输出损坏文件） | — |
+| Word (`.docx`) 原生离线导出 | ✅ 已完成并通过 OOXML/XML 校验（支持标题/粗斜删除线/任务列表/引用/代码块/表格/超链接/本地图片/页眉页脚页码；公式与 Mermaid 以源码块安全降级） | `src/engine/docxEngine.ts`, `ToolsScreens.tsx` |
 
 ## 二、数据兼容与迁移
 

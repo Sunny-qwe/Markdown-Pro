@@ -26,14 +26,28 @@ import {
   ListTree,
   Search,
   Palette,
+  Command,
+  History,
+  Bookmark,
+  Volume2,
+  VolumeX,
+  MessageSquarePlus,
+  FileCode2,
 } from 'lucide-react';
 import { useApp } from '../store/AppContext';
 import { MarkdownPreview } from '../components/MarkdownPreview';
+import { CommandPaletteModal } from '../components/CommandPaletteModal';
 import {
   extractOutline,
   highlightEditorMarkdown,
   toggleTaskCheckboxInMarkdown,
 } from '../engine/markdownEngine';
+import {
+  formatMarkdownTables,
+  parseFrontMatter,
+  serializeFrontMatter,
+} from '../engine/diffEngine';
+import { htmlToMarkdown } from '../engine/importEngine';
 import { estimateReadingMinutes } from '../utils/format';
 
 export const EditorScreen: React.FC = () => {
@@ -62,6 +76,86 @@ export const EditorScreen: React.FC = () => {
   const [showFindBar, setShowFindBar] = useState(false);
   const [findQuery, setFindQuery] = useState('');
   const [replaceQuery, setReplaceQuery] = useState('');
+  const [showPalette, setShowPalette] = useState(false);
+  const [showFrontMatter, setShowFrontMatter] = useState(false);
+  const [fmDraft, setFmDraft] = useState({ title: '', tags: '', status: '', created: '' });
+  const [speaking, setSpeaking] = useState(false);
+  const [showAnnSheet, setShowAnnSheet] = useState(false);
+  const [annAnchor, setAnnAnchor] = useState('');
+  const [annNote, setAnnNote] = useState('');
+
+  const { createVersionSnapshot, addAnnotation, deleteAnnotation } = useApp();
+  const docAnnotations = state.annotations.filter((a) => a.docId === doc?.id);
+
+  const openFrontMatterEditor = () => {
+    if (!doc) return;
+    const parsed = parseFrontMatter(doc.content);
+    setFmDraft({
+      title: parsed.known.title || doc.title,
+      tags: (parsed.known.tags || doc.tags).join(', '),
+      status: parsed.known.status || '',
+      created: parsed.known.created || new Date(doc.createdAt).toISOString().slice(0, 10),
+    });
+    setShowFrontMatter(true);
+  };
+
+  const saveFrontMatter = () => {
+    if (!doc) return;
+    const parsed = parseFrontMatter(doc.content);
+    const next = serializeFrontMatter({
+      hasFrontMatter: true,
+      known: {
+        title: fmDraft.title.trim() || undefined,
+        tags: fmDraft.tags.split(',').map((s) => s.trim()).filter(Boolean),
+        status: fmDraft.status.trim() || undefined,
+        created: fmDraft.created.trim() || undefined,
+      },
+      extraLines: parsed.extraLines, // Preserve all unknown YAML keys!
+      body: parsed.body,
+    });
+    applyContentChange(next);
+    setShowFrontMatter(false);
+    showToast('已更新 Front Matter（未知字段已保留）');
+  };
+
+  const toggleSpeech = () => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+      showToast('当前环境不支持系统朗读');
+      return;
+    }
+    if (speaking) {
+      window.speechSynthesis.cancel();
+      setSpeaking(false);
+      return;
+    }
+    const cleanText = content.replace(/```[\s\S]*?```/g, ' ').replace(/[#>*_`~\[\]()]/g, ' ');
+    const utter = new SpeechSynthesisUtterance(cleanText.slice(0, 3000));
+    utter.lang = 'zh-CN';
+    utter.onend = () => setSpeaking(false);
+    utter.onerror = () => setSpeaking(false);
+    window.speechSynthesis.cancel();
+    window.speechSynthesis.speak(utter);
+    setSpeaking(true);
+    showToast('开始系统朗读');
+  };
+
+  const expandQuickPhrases = (text: string): string => {
+    const nowDate = new Date();
+    const dateStr = nowDate.toISOString().slice(0, 10);
+    const timeStr = `${String(nowDate.getHours()).padStart(2, '0')}:${String(nowDate.getMinutes()).padStart(2, '0')}`;
+    let out = text;
+    for (const p of state.quickPhrases) {
+      if (!p.enabled || !p.trigger) continue;
+      if (out.includes(p.trigger)) {
+        const exp = p.expansion
+          .replace(/\{\{date\}\}/g, dateStr)
+          .replace(/\{\{time\}\}/g, timeStr)
+          .replace(/\{\{datetime\}\}/g, `${dateStr} ${timeStr}`);
+        out = out.split(p.trigger).join(exp);
+      }
+    }
+    return out;
+  };
 
   const content = doc?.content || '';
   const lineCount = useMemo(() => content.split('\n').length, [content]);
@@ -330,7 +424,53 @@ export const EditorScreen: React.FC = () => {
               <textarea
                 ref={textareaRef}
                 value={content}
-                onChange={(e) => applyContentChange(e.target.value)}
+                onChange={(e) => {
+                  const expanded = expandQuickPhrases(e.target.value);
+                  applyContentChange(expanded);
+                }}
+                onPaste={(e) => {
+                  const html = e.clipboardData.getData('text/html');
+                  if (html && !e.clipboardData.getData('text/plain').startsWith('#')) {
+                    const md = htmlToMarkdown(html);
+                    if (md && md !== e.clipboardData.getData('text/plain').trim()) {
+                      e.preventDefault();
+                      insertSnippet(md);
+                      showToast('已智能清理剪贴板 HTML → Markdown');
+                    }
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+                    e.preventDefault();
+                    setShowPalette(true);
+                    return;
+                  }
+                  if (e.key === 'Tab') {
+                    e.preventDefault();
+                    insertSnippet('  ');
+                    return;
+                  }
+                  if (e.key === 'Enter' && state.settings.autoIndent) {
+                    const el = textareaRef.current;
+                    if (el) {
+                      const pos = el.selectionStart;
+                      const lineStart = content.lastIndexOf('\n', pos - 1) + 1;
+                      const line = content.slice(lineStart, pos);
+                      const listMatch = line.match(/^(\s*(?:[-*+]\s(?:\[[ xX]\]\s)?|\d+\.\s|>\s?))/);
+                      if (listMatch) {
+                        if (line.trim() === listMatch[1].trim()) {
+                          e.preventDefault();
+                          const next = content.slice(0, lineStart) + '\n' + content.slice(pos);
+                          applyContentChange(next);
+                        } else {
+                          e.preventDefault();
+                          const nextPrefix = listMatch[1].replace(/\[[xX]\]/, '[ ]');
+                          insertSnippet(`\n${nextPrefix}`);
+                        }
+                      }
+                    }
+                  }
+                }}
                 spellCheck={false}
                 className={`mp-editor-textarea ${!state.settings.syntaxHighlight ? 'plain' : ''}`}
                 style={{
@@ -450,8 +590,27 @@ export const EditorScreen: React.FC = () => {
 
       {/* Read mode bottom bar */}
       {isRead && (
-        <div className="mp-editor-meta-bar" style={{ padding: '10px 16px' }}>
-          <span>沉浸阅读模式 · 主题：{activeTheme.displayName}</span>
+        <div className="mp-editor-meta-bar" style={{ padding: '10px 14px', gap: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <button
+              type="button"
+              className="mp-icon-btn"
+              style={{ width: 30, height: 30 }}
+              title="书签"
+              onClick={() => {
+                updateDoc(doc.id, { bookmarked: !doc.bookmarked });
+                showToast(doc.bookmarked ? '已取消书签' : '已加入阅读书签');
+              }}
+            >
+              <Bookmark size={16} color={doc.bookmarked ? '#f59e0b' : undefined} fill={doc.bookmarked ? '#f59e0b' : 'none'} />
+            </button>
+            <button type="button" className="mp-icon-btn" style={{ width: 30, height: 30 }} title="系统朗读" onClick={toggleSpeech}>
+              {speaking ? <VolumeX size={16} color="#ef4444" /> : <Volume2 size={16} />}
+            </button>
+            <button type="button" className="mp-icon-btn" style={{ width: 30, height: 30 }} title="阅读批注" onClick={() => setShowAnnSheet(true)}>
+              <MessageSquarePlus size={16} />
+            </button>
+          </div>
           <button type="button" className="mp-link-btn" style={{ color: 'var(--mp-primary)' }} onClick={() => setEditorMode('preview')}>
             退出阅读
           </button>
@@ -508,6 +667,58 @@ export const EditorScreen: React.FC = () => {
           <div className="mp-sheet" onClick={(e) => e.stopPropagation()}>
             <div className="mp-sheet-handle" />
             <h3 className="mp-sheet-title">编辑器操作</h3>
+            <button
+              type="button"
+              className="mp-sheet-option"
+              onClick={() => {
+                setShowMoreSheet(false);
+                setShowPalette(true);
+              }}
+            >
+              <Command size={18} color="#5b7cfa" /> 全局命令面板 (⌘K)
+            </button>
+            <button
+              type="button"
+              className="mp-sheet-option"
+              onClick={() => {
+                setShowMoreSheet(false);
+                push('version-history', { docId: doc.id });
+              }}
+            >
+              <History size={18} color="#7c5df7" /> 版本历史与 Diff 对比
+            </button>
+            <button
+              type="button"
+              className="mp-sheet-option"
+              onClick={() => {
+                setShowMoreSheet(false);
+                openFrontMatterEditor();
+              }}
+            >
+              <FileCode2 size={18} color="#6366f1" /> 文档属性 (Front Matter)
+            </button>
+            <button
+              type="button"
+              className="mp-sheet-option"
+              onClick={() => {
+                const formatted = formatMarkdownTables(content);
+                applyContentChange(formatted);
+                setShowMoreSheet(false);
+                showToast('已自动对齐 Markdown 表格');
+              }}
+            >
+              <Table2 size={18} color="#0ea5e9" /> 格式化对齐表格
+            </button>
+            <button
+              type="button"
+              className="mp-sheet-option"
+              onClick={() => {
+                setShowMoreSheet(false);
+                setShowAnnSheet(true);
+              }}
+            >
+              <MessageSquarePlus size={18} color="#f59e0b" /> 阅读批注 ({docAnnotations.length})
+            </button>
             <button
               type="button"
               className="mp-sheet-option"
@@ -627,6 +838,76 @@ export const EditorScreen: React.FC = () => {
             <button type="button" className="mp-sheet-cancel" onClick={() => setShowOutline(false)}>
               关闭
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* Command Palette */}
+      <CommandPaletteModal
+        open={showPalette}
+        onClose={() => setShowPalette(false)}
+        onInsert={(s) => insertSnippet(s)}
+        onFormatTables={() => {
+          applyContentChange(formatMarkdownTables(content));
+          showToast('已对齐 Markdown 表格');
+        }}
+        onOpenFrontMatter={openFrontMatterEditor}
+      />
+
+      {/* Front Matter Visual Editor Sheet */}
+      {showFrontMatter && (
+        <div className="mp-sheet-backdrop" onClick={() => setShowFrontMatter(false)}>
+          <div className="mp-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="mp-sheet-handle" />
+            <h3 className="mp-sheet-title">文档属性（YAML Front Matter）</h3>
+            <div className="mp-setting-group" style={{ padding: 12 }}>
+              <label style={{ fontSize: 12, color: 'var(--mp-text-secondary)' }}>标题</label>
+              <input value={fmDraft.title} onChange={(e) => setFmDraft({ ...fmDraft, title: e.target.value })} style={{ width: '100%', padding: 8, borderRadius: 9, border: '1px solid var(--mp-border-strong)', background: 'var(--mp-bg)', margin: '4px 0 8px' }} />
+              <label style={{ fontSize: 12, color: 'var(--mp-text-secondary)' }}>标签（逗号分隔）</label>
+              <input value={fmDraft.tags} onChange={(e) => setFmDraft({ ...fmDraft, tags: e.target.value })} style={{ width: '100%', padding: 8, borderRadius: 9, border: '1px solid var(--mp-border-strong)', background: 'var(--mp-bg)', margin: '4px 0 8px' }} />
+              <label style={{ fontSize: 12, color: 'var(--mp-text-secondary)' }}>状态</label>
+              <input value={fmDraft.status} onChange={(e) => setFmDraft({ ...fmDraft, status: e.target.value })} placeholder="draft / learning / done" style={{ width: '100%', padding: 8, borderRadius: 9, border: '1px solid var(--mp-border-strong)', background: 'var(--mp-bg)', margin: '4px 0 8px' }} />
+              <label style={{ fontSize: 12, color: 'var(--mp-text-secondary)' }}>创建日期</label>
+              <input value={fmDraft.created} onChange={(e) => setFmDraft({ ...fmDraft, created: e.target.value })} style={{ width: '100%', padding: 8, borderRadius: 9, border: '1px solid var(--mp-border-strong)', background: 'var(--mp-bg)', margin: '4px 0 4px' }} />
+            </div>
+            <button type="button" className="mp-primary-cta" onClick={saveFrontMatter}>保存属性</button>
+            <button type="button" className="mp-sheet-cancel" onClick={() => setShowFrontMatter(false)}>取消</button>
+          </div>
+        </div>
+      )}
+
+      {/* Annotations Sheet */}
+      {showAnnSheet && (
+        <div className="mp-sheet-backdrop" onClick={() => setShowAnnSheet(false)}>
+          <div className="mp-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="mp-sheet-handle" />
+            <h3 className="mp-sheet-title">阅读批注</h3>
+            <input value={annAnchor} onChange={(e) => setAnnAnchor(e.target.value)} placeholder="引用原文片段（用于变更追踪）" style={{ width: '100%', padding: 9, borderRadius: 10, border: '1px solid var(--mp-border-strong)', background: 'var(--mp-surface)', marginBottom: 8, fontSize: 13 }} />
+            <input value={annNote} onChange={(e) => setAnnNote(e.target.value)} placeholder="写下你的批注..." style={{ width: '100%', padding: 9, borderRadius: 10, border: '1px solid var(--mp-border-strong)', background: 'var(--mp-surface)', marginBottom: 8, fontSize: 13 }} />
+            <button
+              type="button"
+              className="mp-primary-cta"
+              style={{ height: 38, fontSize: 13.5, marginBottom: 12 }}
+              onClick={() => {
+                if (!annAnchor.trim() || !annNote.trim()) return;
+                addAnnotation(doc.id, annAnchor, annNote);
+                setAnnAnchor('');
+                setAnnNote('');
+              }}
+            >
+              添加批注
+            </button>
+            {docAnnotations.map((a) => (
+              <div key={a.id} className="mp-row-card" style={{ marginBottom: 8 }}>
+                <div className="mp-row-main">
+                  <div style={{ fontSize: 12, color: 'var(--mp-text-secondary)', fontStyle: 'italic' }}>“{a.anchorText}”</div>
+                  <div style={{ fontSize: 13.5, fontWeight: 600, marginTop: 2 }}>{a.note}</div>
+                  {a.orphaned && <span className="mp-badge orange" style={{ marginTop: 4 }}>原文已改动，待重新关联</span>}
+                </div>
+                <button type="button" className="mp-icon-btn" onClick={() => deleteAnnotation(a.id)}><Trash2 size={14} color="#ef4444" /></button>
+              </div>
+            ))}
+            <button type="button" className="mp-sheet-cancel" onClick={() => setShowAnnSheet(false)}>关闭</button>
           </div>
         </div>
       )}

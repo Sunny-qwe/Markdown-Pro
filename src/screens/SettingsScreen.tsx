@@ -391,6 +391,10 @@ export const SettingsGenericScreen: React.FC<{ section: string }> = ({ section }
               <div className="mp-row-main"><div className="mp-row-title">代码片段中心</div><div className="mp-row-sub">共 {state.snippets.length} 条可复用片段</div></div>
               <ChevronRight size={17} className="mp-row-chevron" />
             </button>
+            <button type="button" className="mp-row-card" onClick={() => push('quick-phrases')}>
+              <div className="mp-row-main"><div className="mp-row-title">快捷短语扩展</div><div className="mp-row-sub">输入 ;date / ;todo 自动展开（{state.quickPhrases.length} 条）</div></div>
+              <ChevronRight size={17} className="mp-row-chevron" />
+            </button>
             <button type="button" className="mp-row-card" onClick={() => push('settings-appearance')}>
               <div className="mp-row-main"><div className="mp-row-title">字体与编辑器外观</div><div className="mp-row-sub">{s.editorFont} · {s.fontSize}pt · 行距 {s.lineHeight}</div></div>
               <ChevronRight size={17} className="mp-row-chevron" />
@@ -454,6 +458,10 @@ export const SettingsGenericScreen: React.FC<{ section: string }> = ({ section }
         </div>
         <div className="mp-scroll no-tabs" style={{ paddingTop: 14 }}>
           <div className="mp-card-list">
+            <button type="button" className="mp-row-card" onClick={() => push('import-center')}>
+              <div className="mp-row-main"><div className="mp-row-title">外部文件导入中心</div><div className="mp-row-sub">多文件 / ZIP / HTML / DOCX / PDF / 图片</div></div>
+              <ChevronRight size={17} className="mp-row-chevron" />
+            </button>
             <button type="button" className="mp-row-card" onClick={() => push('export')}>
               <div className="mp-row-main"><div className="mp-row-title">导出文档中心</div><div className="mp-row-sub">支持 MD、TXT、HTML、PDF 打印与 ZIP 打包</div></div>
               <ChevronRight size={17} className="mp-row-chevron" />
@@ -556,9 +564,13 @@ export const SettingsGenericScreen: React.FC<{ section: string }> = ({ section }
             </div>
           </div>
           <div style={{ display: 'grid', gap: 10 }}>
+            <button type="button" className="mp-primary-cta" onClick={() => push('storage-manager')}>
+              <Download size={16} /> 存储管理与完整归档备份 (.zip)
+            </button>
             <button
               type="button"
-              className="mp-primary-cta"
+              className="mp-secondary-btn"
+              style={{ width: '100%', padding: 12 }}
               onClick={async () => {
                 try {
                   const mode = await exportFullBackupJson(state);
@@ -568,7 +580,7 @@ export const SettingsGenericScreen: React.FC<{ section: string }> = ({ section }
                 }
               }}
             >
-              <Download size={16} /> 导出全量备份
+              <Download size={16} /> 导出 JSON 备份
             </button>
             <button type="button" className="mp-secondary-btn" style={{ width: '100%', padding: 12 }} onClick={() => importBackupRef.current?.click()}>
               <Upload size={16} /> 从备份文件恢复

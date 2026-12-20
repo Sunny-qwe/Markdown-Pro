@@ -28,6 +28,14 @@ import {
   StatsScreen,
   ExportScreen,
 } from './screens/ToolsScreens';
+import { ImportCenterScreen } from './screens/ImportCenterScreen';
+import {
+  VersionHistoryScreen,
+  TasksScreen,
+  HealthCheckScreen,
+  QuickPhrasesScreen,
+  StorageManagerScreen,
+} from './screens/AdvancedScreens';
 
 const ROOT_TAB_ROUTES = new Set(['files', 'favorites', 'vaults', 'search', 'settings']);
 
@@ -56,6 +64,18 @@ const AppContent: React.FC = () => {
         return <FolderDetailScreen folderId={currentRoute.params?.folderId || 'folder-study'} />;
       case 'trash':
         return <TrashScreen />;
+      case 'import-center':
+        return <ImportCenterScreen />;
+      case 'version-history':
+        return <VersionHistoryScreen docId={currentRoute.params?.docId} />;
+      case 'tasks':
+        return <TasksScreen />;
+      case 'health-check':
+        return <HealthCheckScreen />;
+      case 'quick-phrases':
+        return <QuickPhrasesScreen />;
+      case 'storage-manager':
+        return <StorageManagerScreen />;
       case 'editor':
         return <EditorScreen />;
       case 'favorites':

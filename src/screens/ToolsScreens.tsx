@@ -145,35 +145,164 @@ export const SnippetsScreen: React.FC = () => {
 };
 
 export const AttachmentsScreen: React.FC = () => {
-  const { state, pop, setLightboxUrl } = useApp();
+  const { state, pop, setLightboxUrl, addAttachment, deleteAttachment, showToast } = useApp();
+  const fileRef = React.useRef<HTMLInputElement>(null);
+  const [query, setQuery] = useState('');
+  const [onlyUnused, setOnlyUnused] = useState(false);
+
   const totalBytes = state.attachments.reduce((acc, a) => acc + a.sizeBytes, 0);
+
+  const usageMap = useMemo(() => {
+    const m = new Map<string, string[]>();
+    state.docs.filter((d) => !d.deletedAt).forEach((d) => {
+      state.attachments.forEach((a) => {
+        if (d.content.includes(a.name) || (a.url && !a.url.startsWith('data:') && d.content.includes(a.url))) {
+          const arr = m.get(a.id) || [];
+          arr.push(d.title);
+          m.set(a.id, arr);
+        }
+      });
+    });
+    return m;
+  }, [state.docs, state.attachments]);
+
+  const list = state.attachments.filter((a) => {
+    if (query.trim() && !a.name.toLowerCase().includes(query.trim().toLowerCase())) return false;
+    if (onlyUnused && (usageMap.get(a.id)?.length || 0) > 0) return false;
+    return true;
+  });
+
+  const handleUploadImage = async (file: File | undefined) => {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result || '');
+      // Compress large images (> 400KB) via canvas to keep offline storage nimble
+      if (file.type.startsWith('image/') && file.size > 400 * 1024) {
+        const img = new Image();
+        img.onload = () => {
+          const maxW = 1280;
+          const scale = img.width > maxW ? maxW / img.width : 1;
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.round(img.width * scale);
+          canvas.height = Math.round(img.height * scale);
+          canvas.getContext('2d')?.drawImage(img, 0, 0, canvas.width, canvas.height);
+          const compressed = canvas.toDataURL('image/jpeg', 0.8);
+          addAttachment({
+            name: file.name.replace(/\.[^.]+$/, '.jpg'),
+            type: 'image',
+            sizeBytes: Math.round(compressed.length * 0.75),
+            url: compressed,
+            width: canvas.width,
+            height: canvas.height,
+            linkedDocIds: [],
+          });
+          showToast('已自动压缩并添加图片附件');
+        };
+        img.src = dataUrl;
+      } else {
+        addAttachment({
+          name: file.name,
+          type: file.type.startsWith('image/') ? 'image' : 'other',
+          sizeBytes: file.size,
+          url: dataUrl,
+          linkedDocIds: [],
+        });
+      }
+    };
+    reader.readAsDataURL(file);
+  };
 
   return (
     <div className="mp-app-viewport">
       <div className="mp-nav-bar">
         <div className="mp-nav-side"><button type="button" className="mp-icon-btn" onClick={pop}><ChevronLeft size={22} /></button></div>
-        <div className="mp-nav-title">附件中心</div>
-        <div className="mp-nav-side right" />
-      </div>
-      <div className="mp-scroll no-tabs" style={{ paddingTop: 12 }}>
-        <div className="mp-info-banner">
-          <ImageIcon size={16} />
-          <span>共 {state.attachments.length} 个离线附件 · 占用空间 {formatBytes(totalBytes)}</span>
+        <div className="mp-nav-title">图片与附件中心</div>
+        <div className="mp-nav-side right">
+          <button type="button" className="mp-icon-btn" title="上传图片" onClick={() => fileRef.current?.click()}><Plus size={20} /></button>
         </div>
+      </div>
+      <input
+        ref={fileRef}
+        type="file"
+        accept="image/*,.pdf,.txt,.zip"
+        style={{ display: 'none' }}
+        onChange={(e) => {
+          void handleUploadImage(e.target.files?.[0]);
+          e.target.value = '';
+        }}
+      />
+      <div className="mp-scroll no-tabs" style={{ paddingTop: 12 }}>
+        <div className="mp-search-box">
+          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索附件名称..." />
+        </div>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+          <span style={{ fontSize: 12, color: 'var(--mp-text-secondary)' }}>
+            共 {state.attachments.length} 项 · {formatBytes(totalBytes)}
+          </span>
+          <button
+            type="button"
+            className={`mp-pill ${onlyUnused ? 'active' : ''}`}
+            onClick={() => setOnlyUnused((v) => !v)}
+          >
+            仅看未引用
+          </button>
+        </div>
+
         <div className="mp-card-grid-2">
-          {state.attachments.map((att) => (
-            <button
-              key={att.id}
-              type="button"
-              className="mp-row-card grid-item"
-              style={{ padding: 8 }}
-              onClick={() => setLightboxUrl(att.url)}
-            >
-              <img src={att.url} alt={att.name} style={{ width: '100%', height: 96, objectFit: 'cover', borderRadius: 9 }} />
-              <div className="mp-row-title" style={{ fontSize: 12.5 }}>{att.name}</div>
-              <div className="mp-row-sub">{formatBytes(att.sizeBytes)}</div>
-            </button>
-          ))}
+          {list.map((att) => {
+            const refs = usageMap.get(att.id) || [];
+            return (
+              <div key={att.id} className="mp-row-card grid-item" style={{ padding: 8 }}>
+                {att.type === 'image' ? (
+                  <img
+                    src={att.url}
+                    alt={att.name}
+                    style={{ width: '100%', height: 92, objectFit: 'cover', borderRadius: 9, cursor: 'zoom-in' }}
+                    onClick={() => setLightboxUrl(att.url)}
+                  />
+                ) : (
+                  <div style={{ width: '100%', height: 92, borderRadius: 9, background: 'var(--mp-surface-muted)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                    <ImageIcon size={28} opacity={0.4} />
+                  </div>
+                )}
+                <div className="mp-row-title" style={{ fontSize: 12, width: '100%' }}>{att.name}</div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%', alignItems: 'center' }}>
+                  <span style={{ fontSize: 10.5, color: 'var(--mp-text-tertiary)' }}>
+                    {formatBytes(att.sizeBytes)} · {refs.length > 0 ? `引用 ${refs.length}` : '未引用'}
+                  </span>
+                  <div style={{ display: 'flex', gap: 2 }}>
+                    <button
+                      type="button"
+                      className="mp-icon-btn"
+                      style={{ width: 24, height: 24 }}
+                      title="复制 Markdown 引用"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(`![${att.name}](${att.url})`).then(() => showToast('已复制 Markdown 引用'));
+                      }}
+                    >
+                      <Copy size={12} />
+                    </button>
+                    <button
+                      type="button"
+                      className="mp-icon-btn"
+                      style={{ width: 24, height: 24 }}
+                      title="安全删除"
+                      onClick={() => {
+                        if (refs.length > 0) {
+                          showToast(`该附件正被「${refs[0]}」引用，请先解除引用`);
+                          return;
+                        }
+                        deleteAttachment(att.id);
+                      }}
+                    >
+                      <Trash2 size={12} color={refs.length > 0 ? '#94a3b8' : '#ef4444'} />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
         </div>
       </div>
     </div>

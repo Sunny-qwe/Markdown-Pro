@@ -126,6 +126,17 @@ export const VaultsScreen: React.FC = () => {
             </div>
             <ChevronRight size={17} className="mp-row-chevron" />
           </button>
+
+          <button type="button" className="mp-row-card" onClick={() => push('health-check')}>
+            <span className="mp-row-icon-box" style={{ background: '#dcfce7', color: '#16a34a' }}>
+              <Sparkles size={20} />
+            </span>
+            <div className="mp-row-main">
+              <div className="mp-row-title">健康检查与反向链接</div>
+              <div className="mp-row-sub">检测孤立文档、失效双链与重复标题</div>
+            </div>
+            <ChevronRight size={17} className="mp-row-chevron" />
+          </button>
         </div>
       </div>
 

@@ -18,31 +18,40 @@ function HighlightText({ text, query }: { text: string; query: string }) {
 }
 
 export const SearchScreen: React.FC<{ initialQuery?: string }> = ({ initialQuery = '主题' }) => {
-  const { state, openDoc, push, addSearchHistory, clearSearchHistory } = useApp();
+  const { state, openDoc, push, addSearchHistory, clearSearchHistory, addSavedSearch } = useApp();
   const [query, setQuery] = useState(initialQuery);
-  const [scope, setScope] = useState<'all' | 'doc' | 'tag' | 'vault'>('all');
+  const [scope, setScope] = useState<'all' | 'doc' | 'tag' | 'vault' | 'code'>('all');
   const [showFilters, setShowFilters] = useState(false);
   const [onlyStarred, setOnlyStarred] = useState(false);
+  const [onlyUnfinishedTasks, setOnlyUnfinishedTasks] = useState(false);
+  const [daysRange, setDaysRange] = useState<number>(0);
 
   const q = query.trim().toLowerCase();
 
   const matchedDocs = useMemo(() => {
+    const terms = q.split(/\s+/).filter(Boolean);
+    const includes = terms.filter((t) => !t.startsWith('-'));
+    const excludes = terms.filter((t) => t.startsWith('-') && t.length > 1).map((t) => t.slice(1));
+    const cutoff = daysRange > 0 ? Date.now() - daysRange * 86400000 : 0;
+
     return state.docs
-      .filter((d) => !d.deletedAt && (!onlyStarred || d.starred))
+      .filter((d) => !d.deletedAt)
+      .filter((d) => !onlyStarred || d.starred)
+      .filter((d) => !onlyUnfinishedTasks || d.content.includes('- [ ]'))
+      .filter((d) => cutoff === 0 || d.updatedAt >= cutoff)
       .filter((d) => {
-        if (!q) return true;
-        return (
-          d.title.toLowerCase().includes(q) ||
-          d.content.toLowerCase().includes(q) ||
-          d.tags.some((t) => t.toLowerCase().includes(q))
-        );
+        if (scope === 'code' && !d.content.includes('```')) return false;
+        if (includes.length === 0 && excludes.length === 0) return true;
+        const hay = `${d.title}\n${d.content}\n${d.tags.join(' ')}`.toLowerCase();
+        if (excludes.some((ex) => hay.includes(ex))) return false;
+        return includes.every((inc) => hay.includes(inc));
       })
       .sort((a, b) => {
-        const aTitle = a.title.toLowerCase().includes(q) ? 1 : 0;
-        const bTitle = b.title.toLowerCase().includes(q) ? 1 : 0;
+        const aTitle = q && a.title.toLowerCase().includes(q) ? 1 : 0;
+        const bTitle = q && b.title.toLowerCase().includes(q) ? 1 : 0;
         return bTitle - aTitle || b.updatedAt - a.updatedAt;
       });
-  }, [state.docs, q, onlyStarred]);
+  }, [state.docs, q, onlyStarred, onlyUnfinishedTasks, daysRange, scope]);
 
   const matchedVaults = useMemo(() => {
     if (!q) return state.vaults;
@@ -92,6 +101,7 @@ export const SearchScreen: React.FC<{ initialQuery?: string }> = ({ initialQuery
           {[
             { id: 'all', label: '全部' },
             { id: 'doc', label: '文档' },
+            { id: 'code', label: '代码块' },
             { id: 'tag', label: '标签' },
             { id: 'vault', label: '知识库' },
           ].map((item) => (
@@ -106,12 +116,35 @@ export const SearchScreen: React.FC<{ initialQuery?: string }> = ({ initialQuery
           ))}
         </div>
 
+        {/* Saved Searches */}
+        {state.savedSearches.length > 0 && (
+          <div className="mp-pills" style={{ marginTop: -6 }}>
+            {state.savedSearches.map((ss) => (
+              <button
+                key={ss.id}
+                type="button"
+                className="mp-pill"
+                style={{ background: '#f0eaff', color: '#6d28d9', fontSize: 11.5 }}
+                onClick={() => {
+                  setQuery(ss.query);
+                  setScope(ss.scope);
+                  setOnlyStarred(!!ss.onlyStarred);
+                  setOnlyUnfinishedTasks(!!ss.onlyUnfinishedTasks);
+                  setDaysRange(ss.daysRange || 0);
+                }}
+              >
+                ★ {ss.label}
+              </button>
+            ))}
+          </div>
+        )}
+
         {showFilters && (
           <div className="mp-setting-group" style={{ marginBottom: 12 }}>
             <div className="mp-setting-row">
               <div>
                 <div className="mp-setting-row-label">仅显示已收藏</div>
-                <div className="mp-setting-row-sub">过滤未收藏的普通文档</div>
+                <div className="mp-setting-row-sub">支持用 -关键词 排除匹配内容</div>
               </div>
               <button
                 type="button"
@@ -119,6 +152,39 @@ export const SearchScreen: React.FC<{ initialQuery?: string }> = ({ initialQuery
                 onClick={() => setOnlyStarred((v) => !v)}
               />
             </div>
+            <div className="mp-setting-row">
+              <span className="mp-setting-row-label">仅含未完成任务</span>
+              <button
+                type="button"
+                className={`mp-switch ${onlyUnfinishedTasks ? 'on' : ''}`}
+                onClick={() => setOnlyUnfinishedTasks((v) => !v)}
+              />
+            </div>
+            <div className="mp-setting-row">
+              <span className="mp-setting-row-label">时间范围</span>
+              <select className="mp-select" value={daysRange} onChange={(e) => setDaysRange(Number(e.target.value))}>
+                <option value={0}>不限</option>
+                <option value={7}>最近 7 天</option>
+                <option value={30}>最近 30 天</option>
+              </select>
+            </div>
+            <button
+              type="button"
+              className="mp-secondary-btn"
+              style={{ width: '100%', margin: '6px 0 8px' }}
+              onClick={() =>
+                addSavedSearch({
+                  label: query.trim() || '自定义筛选',
+                  query,
+                  scope,
+                  onlyStarred,
+                  onlyUnfinishedTasks,
+                  daysRange,
+                })
+              }
+            >
+              保存当前搜索条件
+            </button>
           </div>
         )}
 
@@ -142,7 +208,7 @@ export const SearchScreen: React.FC<{ initialQuery?: string }> = ({ initialQuery
         )}
 
         {/* Document Results with rich thumbnails matching Screen 8 */}
-        {(scope === 'all' || scope === 'doc') && (
+        {(scope === 'all' || scope === 'doc' || scope === 'code') && (
           <div className="mp-card-list">
             {matchedDocs.map((doc) => (
               <button

@@ -130,12 +130,15 @@ export const NewActionSheet: React.FC = () => {
             <button
               type="button"
               className="mp-sheet-option"
-              onClick={() => fileInputRef.current?.click()}
+              onClick={() => {
+                setShowNewSheet(false);
+                push('import-center');
+              }}
             >
               <span className="mp-row-icon-box" style={{ background: '#e5f9ef', color: '#10b981' }}>
                 <FileUp size={20} />
               </span>
-              导入文件
+              导入文件 / ZIP 批量导入
             </button>
 
             <button

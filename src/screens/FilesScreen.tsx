@@ -134,6 +134,14 @@ export const FilesScreen: React.FC = () => {
           </button>
         </div>
 
+        {/* Quick V3.0 Tools Strip */}
+        <div className="mp-pills" style={{ marginBottom: 16 }}>
+          <button type="button" className="mp-pill active" onClick={() => push('import-center')}>导入中心</button>
+          <button type="button" className="mp-pill" onClick={() => push('tasks')}>全局任务</button>
+          <button type="button" className="mp-pill" onClick={() => push('attachments')}>附件中心</button>
+          <button type="button" className="mp-pill" onClick={() => push('storage-manager')}>存储备份</button>
+        </div>
+
         {/* My Folders */}
         <div className="mp-section-head">
           <h3>我的文件夹</h3>

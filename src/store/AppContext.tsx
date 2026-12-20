@@ -1,17 +1,33 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
 import {
+  AnnotationItem,
   AppSettings,
   AppStateData,
+  AttachmentItem,
   CodeSnippetItem,
+  ConflictStrategy,
   DocumentItem,
+  DocumentVersion,
   EditorMode,
   FolderItem,
+  ImportHistoryEntry,
   MarkdownTheme,
+  QuickPhraseItem,
   RouteEntry,
   RouteName,
+  SavedSearchItem,
   TabId,
   VaultItem,
 } from '../types';
+import {
+  buildImportedAttachment,
+  buildImportedDoc,
+  buildImportedFolder,
+  makeUniqueDocTitle,
+  repairRelativeImagePaths,
+  StagedImportPlan,
+} from '../engine/importEngine';
+import { toggleTaskCheckboxInMarkdown } from '../engine/markdownEngine';
 import { loadAppState, resetAppState, saveAppState } from '../store/storage';
 import { countWords, uid } from '../utils/format';
 import {
@@ -63,6 +79,29 @@ interface AppContextValue {
   triggerSync: () => void;
   replaceFullState: (next: AppStateData) => void;
   resetAll: () => void;
+  // V3.0 Actions
+  commitImportPlan: (
+    plan: StagedImportPlan,
+    strategy: ConflictStrategy,
+    targetVaultId: string,
+    targetFolderId: string | null
+  ) => ImportHistoryEntry;
+  clearImportHistory: () => void;
+  createVersionSnapshot: (docId: string, note?: string, kind?: DocumentVersion['kind']) => boolean;
+  restoreVersion: (versionId: string) => void;
+  updateVersionNote: (versionId: string, note: string) => void;
+  addQuickPhrase: (phrase: Omit<QuickPhraseItem, 'id'>) => void;
+  updateQuickPhrase: (id: string, patch: Partial<QuickPhraseItem>) => void;
+  deleteQuickPhrase: (id: string) => void;
+  addAnnotation: (docId: string, anchorText: string, note: string, color?: string) => void;
+  deleteAnnotation: (id: string) => void;
+  addAttachment: (att: Omit<AttachmentItem, 'id' | 'createdAt'>) => void;
+  renameAttachment: (id: string, name: string) => void;
+  deleteAttachment: (id: string) => void;
+  addSavedSearch: (s: Omit<SavedSearchItem, 'id'>) => void;
+  deleteSavedSearch: (id: string) => void;
+  recordRecentCommand: (id: string) => void;
+  toggleTaskGlobal: (docId: string, taskIndex: number) => void;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -192,8 +231,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const nextFormat = patch.format ?? target.format;
         void writeDocToNativeDocuments(nextTitle, nextFormat, nextContent);
       }
+      // Flag any annotations whose anchor text no longer exists in updated content
+      const nextAnnotations =
+        patch.content !== undefined
+          ? prev.annotations.map((a) =>
+              a.docId === id
+                ? { ...a, orphaned: !patch.content!.includes(a.anchorText) }
+                : a
+            )
+          : prev.annotations;
+
       return {
         ...prev,
+        annotations: nextAnnotations,
         docs: prev.docs.map((d) => {
           if (d.id !== id) return d;
           const nextContent = patch.content !== undefined ? patch.content : d.content;
@@ -395,6 +445,338 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast('已重置为初始演示数据');
   }, [showToast]);
 
+  // ---- V3.0 Implementations ----
+  const commitImportPlan = useCallback(
+    (
+      plan: StagedImportPlan,
+      strategy: ConflictStrategy,
+      targetVaultId: string,
+      targetFolderId: string | null
+    ): ImportHistoryEntry => {
+      let successCount = 0;
+      let skippedCount = 0;
+      let failedCount = 0;
+      const errors: string[] = [];
+      const importedDocTitles: string[] = [];
+
+      const existingTitles = new Set(
+        state.docs.filter((d) => !d.deletedAt).map((d) => d.title.toLowerCase())
+      );
+
+      const newFolders: FolderItem[] = [];
+      const folderPathToId = new Map<string, string>();
+      for (const fp of plan.folders) {
+        const leaf = fp.split('/').pop() || fp;
+        const existingFolder = state.folders.find(
+          (f) => f.vaultId === targetVaultId && f.name === leaf
+        );
+        if (existingFolder) {
+          folderPathToId.set(fp, existingFolder.id);
+        } else {
+          const nf = buildImportedFolder(fp, targetVaultId);
+          newFolders.push(nf);
+          folderPathToId.set(fp, nf.id);
+        }
+      }
+
+      const imageByFilename = new Map<string, string>();
+      const newAttachments: AttachmentItem[] = [];
+      for (const it of plan.items) {
+        if (it.kind === 'image' && it.imageDataUrl && !it.error) {
+          imageByFilename.set(it.filename.toLowerCase(), it.imageDataUrl);
+          newAttachments.push(buildImportedAttachment(it));
+          successCount += 1;
+        }
+      }
+
+      const newThemes: MarkdownTheme[] = [];
+      for (const it of plan.items) {
+        if (it.kind === 'theme' && it.theme && !it.error) {
+          newThemes.push(it.theme);
+          successCount += 1;
+        }
+      }
+
+      const nextDocs = [...state.docs];
+      for (const it of plan.items) {
+        if (it.kind === 'image' || it.kind === 'theme') continue;
+        if (it.kind === 'unsupported') {
+          skippedCount += 1;
+          errors.push(`跳过不支持格式：${it.filename}`);
+          continue;
+        }
+        if (it.error || it.convertedContent === undefined) {
+          failedCount += 1;
+          errors.push(`失败 ${it.filename}：${it.error || '空内容'}`);
+          continue;
+        }
+
+        const { content: repairedContent, missing } = repairRelativeImagePaths(
+          it.convertedContent,
+          imageByFilename
+        );
+        if (missing.length > 0) {
+          errors.push(`${it.filename} 缺少本地图片：${missing.join(', ')}`);
+        }
+
+        const baseTitle = it.filename.replace(/\.[^.]+$/, '') || '导入文档';
+        const folderId = it.folderPath ? folderPathToId.get(it.folderPath) || targetFolderId : targetFolderId;
+        const dupIdx = nextDocs.findIndex(
+          (d) => !d.deletedAt && d.title.toLowerCase() === baseTitle.toLowerCase()
+        );
+
+        if (dupIdx >= 0) {
+          if (strategy === 'skip') {
+            skippedCount += 1;
+            continue;
+          }
+          if (strategy === 'overwrite') {
+            const updated = {
+              ...nextDocs[dupIdx],
+              content: repairedContent,
+              wordCount: countWords(repairedContent),
+              sizeBytes: Math.max(512, new Blob([repairedContent]).size),
+              updatedAt: Date.now(),
+            };
+            nextDocs[dupIdx] = updated;
+            void writeDocToNativeDocuments(updated.title, updated.format, updated.content);
+            importedDocTitles.push(updated.title);
+            successCount += 1;
+            continue;
+          }
+          // rename or keep-both
+          const uniqueTitle = makeUniqueDocTitle(baseTitle, existingTitles);
+          existingTitles.add(uniqueTitle.toLowerCase());
+          const newDoc = buildImportedDoc(uniqueTitle, repairedContent, 'md', folderId, targetVaultId);
+          nextDocs.unshift(newDoc);
+          void writeDocToNativeDocuments(newDoc.title, newDoc.format, newDoc.content);
+          importedDocTitles.push(newDoc.title);
+          successCount += 1;
+        } else {
+          existingTitles.add(baseTitle.toLowerCase());
+          const newDoc = buildImportedDoc(baseTitle, repairedContent, 'md', folderId, targetVaultId);
+          nextDocs.unshift(newDoc);
+          void writeDocToNativeDocuments(newDoc.title, newDoc.format, newDoc.content);
+          importedDocTitles.push(newDoc.title);
+          successCount += 1;
+        }
+      }
+
+      const historyEntry: ImportHistoryEntry = {
+        id: uid('imphist'),
+        timestamp: Date.now(),
+        source: plan.source,
+        targetVaultId,
+        targetFolderId,
+        totalCount: plan.totalCount,
+        successCount,
+        skippedCount,
+        failedCount,
+        strategy,
+        errors,
+        importedDocTitles,
+      };
+
+      setState((prev) => ({
+        ...prev,
+        docs: nextDocs,
+        folders: [...prev.folders, ...newFolders],
+        attachments: [...newAttachments, ...prev.attachments],
+        themes: [...newThemes, ...prev.themes],
+        importHistory: [historyEntry, ...prev.importHistory.slice(0, 49)],
+      }));
+      showToast(`导入完成：成功 ${successCount} 项`);
+      return historyEntry;
+    },
+    [state.docs, state.folders, showToast]
+  );
+
+  const clearImportHistory = useCallback(() => {
+    setState((prev) => ({ ...prev, importHistory: [] }));
+    showToast('已清空导入记录（文档未受影响）');
+  }, [showToast]);
+
+  const createVersionSnapshot = useCallback(
+    (docId: string, note = '', kind: DocumentVersion['kind'] = 'manual'): boolean => {
+      const doc = state.docs.find((d) => d.id === docId);
+      if (!doc) return false;
+      const latest = state.docVersions.find((v) => v.docId === docId);
+      if (kind === 'auto' && latest && latest.content === doc.content) {
+        return false; // Skip duplicate consecutive auto snapshot
+      }
+      const snap: DocumentVersion = {
+        id: uid('ver'),
+        docId,
+        title: doc.title,
+        content: doc.content,
+        note: note.trim() || (kind === 'auto' ? '自动快照' : kind === 'pre-restore' ? '恢复前自动备份' : '手动版本'),
+        kind,
+        wordCount: doc.wordCount,
+        createdAt: Date.now(),
+      };
+      const maxKeep = state.settings.maxVersionsPerDoc || 20;
+      setState((prev) => {
+        const sameDoc = [snap, ...prev.docVersions.filter((v) => v.docId === docId)].slice(0, maxKeep);
+        const others = prev.docVersions.filter((v) => v.docId !== docId);
+        return { ...prev, docVersions: [...sameDoc, ...others] };
+      });
+      if (kind === 'manual') showToast('已保存版本快照');
+      return true;
+    },
+    [state.docs, state.docVersions, state.settings.maxVersionsPerDoc, showToast]
+  );
+
+  const restoreVersion = useCallback(
+    (versionId: string) => {
+      const ver = state.docVersions.find((v) => v.id === versionId);
+      if (!ver) return;
+      const curDoc = state.docs.find((d) => d.id === ver.docId);
+      if (!curDoc) return;
+      // Safety snapshot before restoring
+      const preSnap: DocumentVersion = {
+        id: uid('ver'),
+        docId: curDoc.id,
+        title: curDoc.title,
+        content: curDoc.content,
+        note: '恢复前自动备份',
+        kind: 'pre-restore',
+        wordCount: curDoc.wordCount,
+        createdAt: Date.now(),
+      };
+      void writeDocToNativeDocuments(curDoc.title, curDoc.format, ver.content);
+      setState((prev) => ({
+        ...prev,
+        docVersions: [preSnap, ...prev.docVersions],
+        docs: prev.docs.map((d) =>
+          d.id === curDoc.id
+            ? {
+                ...d,
+                content: ver.content,
+                wordCount: countWords(ver.content),
+                sizeBytes: Math.max(512, new Blob([ver.content]).size),
+                updatedAt: Date.now(),
+              }
+            : d
+        ),
+      }));
+      showToast('已恢复到指定版本（当前内容已自动备份）');
+    },
+    [state.docs, state.docVersions, showToast]
+  );
+
+  const updateVersionNote = useCallback((versionId: string, note: string) => {
+    setState((prev) => ({
+      ...prev,
+      docVersions: prev.docVersions.map((v) => (v.id === versionId ? { ...v, note } : v)),
+    }));
+  }, []);
+
+  const addQuickPhrase = useCallback(
+    (phrase: Omit<QuickPhraseItem, 'id'>) => {
+      setState((prev) => ({
+        ...prev,
+        quickPhrases: [{ ...phrase, id: uid('qp') }, ...prev.quickPhrases],
+      }));
+      showToast(`已添加短语 ${phrase.trigger}`);
+    },
+    [showToast]
+  );
+
+  const updateQuickPhrase = useCallback((id: string, patch: Partial<QuickPhraseItem>) => {
+    setState((prev) => ({
+      ...prev,
+      quickPhrases: prev.quickPhrases.map((p) => (p.id === id ? { ...p, ...patch } : p)),
+    }));
+  }, []);
+
+  const deleteQuickPhrase = useCallback((id: string) => {
+    setState((prev) => ({
+      ...prev,
+      quickPhrases: prev.quickPhrases.filter((p) => p.id !== id),
+    }));
+    showToast('已删除短语');
+  }, [showToast]);
+
+  const addAnnotation = useCallback(
+    (docId: string, anchorText: string, note: string, color = '#f59e0b') => {
+      const item: AnnotationItem = {
+        id: uid('ann'),
+        docId,
+        anchorText: anchorText.trim(),
+        note: note.trim(),
+        color,
+        createdAt: Date.now(),
+        orphaned: false,
+      };
+      setState((prev) => ({ ...prev, annotations: [item, ...prev.annotations] }));
+      showToast('已添加阅读批注');
+    },
+    [showToast]
+  );
+
+  const deleteAnnotation = useCallback((id: string) => {
+    setState((prev) => ({ ...prev, annotations: prev.annotations.filter((a) => a.id !== id) }));
+    showToast('已删除批注');
+  }, [showToast]);
+
+  const addAttachment = useCallback(
+    (att: Omit<AttachmentItem, 'id' | 'createdAt'>) => {
+      setState((prev) => ({
+        ...prev,
+        attachments: [{ ...att, id: uid('att'), createdAt: Date.now() }, ...prev.attachments],
+      }));
+      showToast(`已添加附件「${att.name}」`);
+    },
+    [showToast]
+  );
+
+  const renameAttachment = useCallback((id: string, name: string) => {
+    setState((prev) => ({
+      ...prev,
+      attachments: prev.attachments.map((a) => (a.id === id ? { ...a, name: name.trim() || a.name } : a)),
+    }));
+  }, []);
+
+  const deleteAttachment = useCallback((id: string) => {
+    setState((prev) => ({ ...prev, attachments: prev.attachments.filter((a) => a.id !== id) }));
+    showToast('已删除附件');
+  }, [showToast]);
+
+  const addSavedSearch = useCallback(
+    (s: Omit<SavedSearchItem, 'id'>) => {
+      setState((prev) => ({
+        ...prev,
+        savedSearches: [{ ...s, id: uid('ss') }, ...prev.savedSearches],
+      }));
+      showToast(`已保存筛选「${s.label}」`);
+    },
+    [showToast]
+  );
+
+  const deleteSavedSearch = useCallback((id: string) => {
+    setState((prev) => ({
+      ...prev,
+      savedSearches: prev.savedSearches.filter((s) => s.id !== id),
+    }));
+  }, []);
+
+  const recordRecentCommand = useCallback((id: string) => {
+    setState((prev) => ({
+      ...prev,
+      recentCommands: [id, ...prev.recentCommands.filter((c) => c !== id)].slice(0, 8),
+    }));
+  }, []);
+
+  const toggleTaskGlobal = useCallback(
+    (docId: string, taskIndex: number) => {
+      const target = state.docs.find((d) => d.id === docId);
+      if (!target) return;
+      const next = toggleTaskCheckboxInMarkdown(target.content, taskIndex);
+      updateDoc(docId, { content: next });
+    },
+    [state.docs, updateDoc]
+  );
+
   const jumpToOverviewScreen = useCallback((key: string) => {
     setShowNewSheet(false);
     updateSettings({ viewMode: 'iphone' });
@@ -519,6 +901,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     triggerSync,
     replaceFullState,
     resetAll,
+    commitImportPlan,
+    clearImportHistory,
+    createVersionSnapshot,
+    restoreVersion,
+    updateVersionNote,
+    addQuickPhrase,
+    updateQuickPhrase,
+    deleteQuickPhrase,
+    addAnnotation,
+    deleteAnnotation,
+    addAttachment,
+    renameAttachment,
+    deleteAttachment,
+    addSavedSearch,
+    deleteSavedSearch,
+    recordRecentCommand,
+    toggleTaskGlobal,
   };
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

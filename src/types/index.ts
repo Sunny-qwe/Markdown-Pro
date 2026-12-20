@@ -5,6 +5,13 @@ export type RouteName =
   | 'all-files'
   | 'folder-detail'
   | 'trash'
+  | 'import-center'
+  | 'version-history'
+  | 'tasks'
+  | 'health-check'
+  | 'quick-phrases'
+  | 'storage-manager'
+  | 'annotations'
   | 'editor'
   | 'favorites'
   | 'vaults'
@@ -46,6 +53,8 @@ export type ThemeAppearance = 'light' | 'dark' | 'system';
 
 export type ThemeSource = 'builtin' | 'typora' | 'custom';
 
+export type ConflictStrategy = 'skip' | 'overwrite' | 'rename' | 'keep-both';
+
 export interface DocumentItem {
   id: string;
   title: string;
@@ -64,6 +73,64 @@ export interface DocumentItem {
   wordCount: number;
   sizeBytes: number;
   pinned?: boolean;
+  bookmarked?: boolean;
+  readingProgress?: number; // 0-100
+  cursorPos?: number;
+  scrollTop?: number;
+}
+
+export interface DocumentVersion {
+  id: string;
+  docId: string;
+  title: string;
+  content: string;
+  note: string;
+  kind: 'auto' | 'manual' | 'pre-restore';
+  wordCount: number;
+  createdAt: number;
+}
+
+export interface ImportHistoryEntry {
+  id: string;
+  timestamp: number;
+  source: 'files' | 'zip' | 'theme' | 'clipboard';
+  targetVaultId: string;
+  targetFolderId: string | null;
+  totalCount: number;
+  successCount: number;
+  skippedCount: number;
+  failedCount: number;
+  strategy: ConflictStrategy;
+  errors: string[];
+  importedDocTitles: string[];
+}
+
+export interface QuickPhraseItem {
+  id: string;
+  trigger: string; // e.g. ";date"
+  label: string;
+  expansion: string; // supports {{date}}, {{time}}, {{datetime}}
+  enabled: boolean;
+}
+
+export interface AnnotationItem {
+  id: string;
+  docId: string;
+  anchorText: string;
+  note: string;
+  color: string;
+  createdAt: number;
+  orphaned?: boolean;
+}
+
+export interface SavedSearchItem {
+  id: string;
+  label: string;
+  query: string;
+  scope: 'all' | 'doc' | 'tag' | 'vault' | 'code';
+  onlyStarred?: boolean;
+  daysRange?: number;
+  onlyUnfinishedTasks?: boolean;
 }
 
 export interface FolderItem {
@@ -159,7 +226,10 @@ export interface AttachmentItem {
   type: 'image' | 'pdf' | 'txt' | 'audio' | 'video' | 'zip' | 'other';
   sizeBytes: number;
   url: string;
+  width?: number;
+  height?: number;
   linkedDocIds: string[];
+  relativePath?: string;
   createdAt: number;
 }
 
@@ -200,6 +270,7 @@ export interface AppSettings {
   sortBy: 'updatedAt' | 'title' | 'sizeBytes' | 'openedAt';
   sortOrder: 'asc' | 'desc';
   trashRetentionDays: number;
+  maxVersionsPerDoc: number;
   dailyWordGoal: number;
   readingWpm: number;
   enableMermaid: boolean;
@@ -237,4 +308,11 @@ export interface AppStateData {
   writingLogs: WritingLogEntry[];
   settings: AppSettings;
   activeVaultId: string;
+  // V3.0 additions (optional for seamless V2 migration)
+  docVersions: DocumentVersion[];
+  importHistory: ImportHistoryEntry[];
+  quickPhrases: QuickPhraseItem[];
+  annotations: AnnotationItem[];
+  savedSearches: SavedSearchItem[];
+  recentCommands: string[];
 }

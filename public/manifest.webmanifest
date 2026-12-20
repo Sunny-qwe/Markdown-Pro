@@ -1,0 +1,16 @@
+{
+  "name": "Markdown Pro",
+  "short_name": "Markdown Pro",
+  "description": "专注于 Markdown 写作与知识管理",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#F5F6FB",
+  "theme_color": "#5B7CFA",
+  "icons": [
+    {
+      "src": "./favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

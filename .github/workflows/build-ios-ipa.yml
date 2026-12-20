@@ -1,0 +1,117 @@
+name: Build & Release Unsigned iOS IPA
+
+on:
+  push:
+    branches: [main, master]
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      configuration:
+        description: 'Build configuration (Release or Debug)'
+        required: false
+        default: 'Release'
+        type: choice
+        options:
+          - Release
+          - Debug
+
+permissions:
+  contents: write
+
+jobs:
+  build-ipa:
+    name: Build MarkdownPro Unsigned IPA
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Select latest stable Xcode
+        run: |
+          echo "Available Xcode versions:"
+          ls -d /Applications/Xcode*.app || true
+          xcodebuild -version
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Build web app & sync Capacitor iOS
+        run: |
+          npm run build
+          npx cap sync ios
+
+      - name: Patch Info.plist safety checks
+        run: |
+          PLIST="ios/App/App/Info.plist"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName Markdown Pro" "$PLIST" || true
+          /usr/libexec/PlistBuddy -c "Set :UIFileSharingEnabled true" "$PLIST" || /usr/libexec/PlistBuddy -c "Add :UIFileSharingEnabled bool true" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Set :LSSupportsOpeningDocumentsInPlace true" "$PLIST" || /usr/libexec/PlistBuddy -c "Add :LSSupportsOpeningDocumentsInPlace bool true" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Set :ITSAppUsesNonExemptEncryption false" "$PLIST" || /usr/libexec/PlistBuddy -c "Add :ITSAppUsesNonExemptEncryption bool false" "$PLIST"
+
+      - name: Build unsigned iOS app bundle (device arm64)
+        env:
+          CONFIG: ${{ github.event.inputs.configuration || 'Release' }}
+        run: |
+          cd ios/App
+          xcodebuild \
+            -workspace App.xcworkspace \
+            -scheme App \
+            -configuration "$CONFIG" \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            ONLY_ACTIVE_ARCH=NO \
+            clean build
+
+      - name: Package unsigned IPA
+        env:
+          CONFIG: ${{ github.event.inputs.configuration || 'Release' }}
+        run: |
+          APP_PATH="ios/App/build/Build/Products/${CONFIG}-iphoneos/App.app"
+          if [ ! -d "$APP_PATH" ]; then
+            echo "ERROR: App.app not found at $APP_PATH"
+            exit 1
+          fi
+          rm -rf Payload MarkdownPro-unsigned.ipa
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/App.app
+          zip -qry MarkdownPro-unsigned.ipa Payload
+          rm -rf Payload
+          ls -lh MarkdownPro-unsigned.ipa
+
+      - name: Upload unsigned IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MarkdownPro-unsigned-ipa
+          path: MarkdownPro-unsigned.ipa
+          retention-days: 30
+
+      - name: Publish GitHub Release on tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Markdown Pro ${{ github.ref_name }}
+          body: |
+            ## Markdown Pro ${{ github.ref_name }}（自签未签名 IPA）
+
+            - **适用工具**：Sideloadly / AltStore / SideStore / 轻松签 / TrollStore
+            - **亮点**：
+              - 1:1 复原 iOS 原型 12 屏全套交互
+              - 实时预览、KaTeX 数学公式、Mermaid 图表、代码高亮
+              - Typora `.css` / `.zip` / `.typora-theme` 主题导入与兼容引擎
+              - 交互式知识图谱、双向链接、全局搜索与收藏
+              - 本地文件自动镜像至 iPhone「文件 → 我的 iPhone → Markdown Pro」
+              - 已移除受限 iCloud Entitlements，免费 Apple ID 自签不报错
+          files: MarkdownPro-unsigned.ipa
+          draft: false
+          prerelease: false

@@ -1,0 +1,375 @@
+import React, { useMemo, useState } from 'react';
+import JSZip from 'jszip';
+import {
+  ChevronLeft,
+  Copy,
+  Download,
+  FileCode2,
+  FileText,
+  Image as ImageIcon,
+  Plus,
+  Trash2,
+  Printer,
+  Archive,
+} from 'lucide-react';
+import { useApp } from '../store/AppContext';
+import { buildExportHtml, renderMarkdownToHtml } from '../engine/markdownEngine';
+import { formatBytes } from '../utils/format';
+import { exportBinaryBlob, exportPdfOrPrint, exportTextFile } from '../services/nativeBridge';
+
+export const TemplatesScreen: React.FC = () => {
+  const { state, pop, createDoc, openDoc, showToast } = useApp();
+  const [cat, setCat] = useState('全部');
+
+  const categories = useMemo(
+    () => ['全部', ...Array.from(new Set(state.templates.map((t) => t.category)))],
+    [state.templates]
+  );
+
+  const list = state.templates.filter((t) => cat === '全部' || t.category === cat);
+
+  return (
+    <div className="mp-app-viewport">
+      <div className="mp-nav-bar">
+        <div className="mp-nav-side"><button type="button" className="mp-icon-btn" onClick={pop}><ChevronLeft size={22} /></button></div>
+        <div className="mp-nav-title">模板中心</div>
+        <div className="mp-nav-side right" />
+      </div>
+      <div className="mp-scroll no-tabs" style={{ paddingTop: 12 }}>
+        <div className="mp-pills">
+          {categories.map((c) => (
+            <button key={c} type="button" className={`mp-pill ${cat === c ? 'active' : ''}`} onClick={() => setCat(c)}>
+              {c}
+            </button>
+          ))}
+        </div>
+        <div className="mp-card-grid-2">
+          {list.map((tpl) => (
+            <button
+              key={tpl.id}
+              type="button"
+              className="mp-row-card grid-item"
+              onClick={() => {
+                const doc = createDoc({ title: tpl.name, content: tpl.content });
+                showToast(`已从模板「${tpl.name}」创建文档`);
+                openDoc(doc.id, 'edit');
+              }}
+            >
+              <span style={{ fontSize: 24 }}>{tpl.icon}</span>
+              <div className="mp-row-title">{tpl.name}</div>
+              <div className="mp-row-sub" style={{ whiteSpace: 'normal', lineHeight: 1.35 }}>{tpl.description}</div>
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export const SnippetsScreen: React.FC = () => {
+  const { state, pop, addSnippet, deleteSnippet, showToast } = useApp();
+  const [adding, setAdding] = useState(false);
+  const [title, setTitle] = useState('');
+  const [language, setLanguage] = useState('markdown');
+  const [code, setCode] = useState('');
+
+  return (
+    <div className="mp-app-viewport">
+      <div className="mp-nav-bar">
+        <div className="mp-nav-side"><button type="button" className="mp-icon-btn" onClick={pop}><ChevronLeft size={22} /></button></div>
+        <div className="mp-nav-title">代码片段中心</div>
+        <div className="mp-nav-side right">
+          <button type="button" className="mp-icon-btn" onClick={() => setAdding((v) => !v)}><Plus size={20} /></button>
+        </div>
+      </div>
+      <div className="mp-scroll no-tabs" style={{ paddingTop: 12 }}>
+        {adding && (
+          <div className="mp-setting-group" style={{ padding: 12 }}>
+            <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="片段标题" style={{ width: '100%', padding: 8, borderRadius: 8, border: '1px solid var(--mp-border-strong)', marginBottom: 8 }} />
+            <input value={language} onChange={(e) => setLanguage(e.target.value)} placeholder="语言（如 swift / css）" style={{ width: '100%', padding: 8, borderRadius: 8, border: '1px solid var(--mp-border-strong)', marginBottom: 8 }} />
+            <textarea value={code} onChange={(e) => setCode(e.target.value)} placeholder="粘贴代码片段..." style={{ width: '100%', height: 70, padding: 8, borderRadius: 8, border: '1px solid var(--mp-border-strong)', fontFamily: 'var(--mp-font-mono)', fontSize: 12, marginBottom: 8 }} />
+            <button
+              type="button"
+              className="mp-primary-cta"
+              style={{ height: 38, fontSize: 13.5 }}
+              onClick={() => {
+                if (!title.trim() || !code.trim()) return;
+                addSnippet({ title, language, category: '自定义', code, note: '', favorite: false });
+                setTitle('');
+                setCode('');
+                setAdding(false);
+              }}
+            >
+              保存片段
+            </button>
+          </div>
+        )}
+
+        <div className="mp-card-list">
+          {state.snippets.map((snp) => (
+            <div key={snp.id} className="mp-setting-group" style={{ padding: 12, marginBottom: 0 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <FileCode2 size={16} color="var(--mp-primary)" />
+                  <strong style={{ fontSize: 14 }}>{snp.title}</strong>
+                  <span className="mp-badge purple">{snp.language}</span>
+                </div>
+                <div style={{ display: 'flex', gap: 4 }}>
+                  <button
+                    type="button"
+                    className="mp-icon-btn"
+                    style={{ width: 28, height: 28 }}
+                    onClick={() => navigator.clipboard?.writeText(snp.code).then(() => showToast('已复制片段'))}
+                  >
+                    <Copy size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    className="mp-icon-btn"
+                    style={{ width: 28, height: 28 }}
+                    onClick={() => deleteSnippet(snp.id)}
+                  >
+                    <Trash2 size={14} color="#ef4444" />
+                  </button>
+                </div>
+              </div>
+              <pre style={{ margin: 0, padding: 9, borderRadius: 9, background: '#1e2235', color: '#e2e8f0', fontSize: 11, overflowX: 'auto' }}>
+                {snp.code}
+              </pre>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export const AttachmentsScreen: React.FC = () => {
+  const { state, pop, setLightboxUrl } = useApp();
+  const totalBytes = state.attachments.reduce((acc, a) => acc + a.sizeBytes, 0);
+
+  return (
+    <div className="mp-app-viewport">
+      <div className="mp-nav-bar">
+        <div className="mp-nav-side"><button type="button" className="mp-icon-btn" onClick={pop}><ChevronLeft size={22} /></button></div>
+        <div className="mp-nav-title">附件中心</div>
+        <div className="mp-nav-side right" />
+      </div>
+      <div className="mp-scroll no-tabs" style={{ paddingTop: 12 }}>
+        <div className="mp-info-banner">
+          <ImageIcon size={16} />
+          <span>共 {state.attachments.length} 个离线附件 · 占用空间 {formatBytes(totalBytes)}</span>
+        </div>
+        <div className="mp-card-grid-2">
+          {state.attachments.map((att) => (
+            <button
+              key={att.id}
+              type="button"
+              className="mp-row-card grid-item"
+              style={{ padding: 8 }}
+              onClick={() => setLightboxUrl(att.url)}
+            >
+              <img src={att.url} alt={att.name} style={{ width: '100%', height: 96, objectFit: 'cover', borderRadius: 9 }} />
+              <div className="mp-row-title" style={{ fontSize: 12.5 }}>{att.name}</div>
+              <div className="mp-row-sub">{formatBytes(att.sizeBytes)}</div>
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export const StatsScreen: React.FC = () => {
+  const { state, pop } = useApp();
+  const logs = state.writingLogs;
+  const maxWords = Math.max(100, ...logs.map((l) => l.words));
+  const totalWords = state.docs.filter((d) => !d.deletedAt).reduce((a, b) => a + b.wordCount, 0);
+  const todayWords = logs[logs.length - 1]?.words || 0;
+  const goalPct = Math.min(100, Math.round((todayWords / state.settings.dailyWordGoal) * 100));
+
+  return (
+    <div className="mp-app-viewport">
+      <div className="mp-nav-bar">
+        <div className="mp-nav-side"><button type="button" className="mp-icon-btn" onClick={pop}><ChevronLeft size={22} /></button></div>
+        <div className="mp-nav-title">写作统计</div>
+        <div className="mp-nav-side right" />
+      </div>
+      <div className="mp-scroll no-tabs" style={{ paddingTop: 14 }}>
+        <div className="mp-quick-grid">
+          <div className="mp-quick-card">
+            <div className="mp-quick-title">{todayWords}</div>
+            <div className="mp-quick-count">今日字数</div>
+          </div>
+          <div className="mp-quick-card">
+            <div className="mp-quick-title">{totalWords}</div>
+            <div className="mp-quick-count">文档总字数</div>
+          </div>
+          <div className="mp-quick-card">
+            <div className="mp-quick-title">7 天</div>
+            <div className="mp-quick-count">连续写作</div>
+          </div>
+        </div>
+
+        <div className="mp-setting-group" style={{ padding: 14 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
+            <strong style={{ fontSize: 13.5 }}>今日目标完成率</strong>
+            <span className="mp-badge blue">{goalPct}%</span>
+          </div>
+          <div style={{ height: 9, borderRadius: 99, background: 'var(--mp-surface-muted)', overflow: 'hidden' }}>
+            <div style={{ width: `${goalPct}%`, height: '100%', background: 'var(--mp-gradient-btn)', borderRadius: 99 }} />
+          </div>
+          <div style={{ fontSize: 11.5, color: 'var(--mp-text-secondary)', marginTop: 6 }}>
+            已写 {todayWords} / 目标 {state.settings.dailyWordGoal} 字
+          </div>
+        </div>
+
+        <div className="mp-section-head"><h3>近 7 日写作趋势</h3></div>
+        <div className="mp-setting-group" style={{ padding: '16px 12px 12px' }}>
+          <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', height: 130, gap: 8 }}>
+            {logs.map((entry) => {
+              const h = Math.max(12, Math.round((entry.words / maxWords) * 105));
+              return (
+                <div key={entry.date} style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 5 }}>
+                  <span style={{ fontSize: 9.5, color: 'var(--mp-text-secondary)' }}>{entry.words}</span>
+                  <div style={{ width: '100%', maxWidth: 26, height: h, borderRadius: 7, background: 'var(--mp-gradient)' }} />
+                  <span style={{ fontSize: 10, color: 'var(--mp-text-tertiary)' }}>{entry.date.slice(5)}</span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export const ExportScreen: React.FC<{ docId?: string }> = ({ docId }) => {
+  const { state, activeDocId, activeTheme, pop, showToast } = useApp();
+  const doc = state.docs.find((d) => d.id === (docId || activeDocId)) || state.docs[0];
+
+  const handleExportMd = async () => {
+    try {
+      const mode = await exportTextFile(
+        `${doc.title}.${doc.format}`,
+        doc.content,
+        'text/markdown;charset=utf-8'
+      );
+      showToast(mode === 'shared' ? '已调起系统分享保存 Markdown' : '已导出 Markdown 文件');
+    } catch {
+      showToast('导出失败，请重试');
+    }
+  };
+
+  const handleExportTxt = async () => {
+    try {
+      const mode = await exportTextFile(
+        `${doc.title}.txt`,
+        doc.content.replace(/[#>*_`~]/g, ''),
+        'text/plain;charset=utf-8'
+      );
+      showToast(mode === 'shared' ? '已调起系统分享保存 TXT' : '已导出纯文本 TXT');
+    } catch {
+      showToast('导出失败，请重试');
+    }
+  };
+
+  const handleExportHtml = async () => {
+    try {
+      const body = renderMarkdownToHtml(doc.content, {
+        enableLatex: state.settings.enableLatex,
+        enableMermaid: state.settings.enableMermaid,
+        sanitizeHtml: state.settings.sanitizeHtml,
+      });
+      const html = buildExportHtml(doc.title, body, activeTheme.css);
+      const mode = await exportTextFile(`${doc.title}.html`, html, 'text/html;charset=utf-8');
+      showToast(
+        mode === 'shared'
+          ? `已调起系统分享 HTML（${activeTheme.displayName}）`
+          : `已按「${activeTheme.displayName}」主题导出 HTML`
+      );
+    } catch {
+      showToast('导出失败，请重试');
+    }
+  };
+
+  const handleExportPdf = async () => {
+    try {
+      const body = renderMarkdownToHtml(doc.content, {
+        enableLatex: state.settings.enableLatex,
+        enableMermaid: state.settings.enableMermaid,
+        sanitizeHtml: state.settings.sanitizeHtml,
+      });
+      const html = buildExportHtml(doc.title, body, activeTheme.css);
+      const mode = await exportPdfOrPrint(doc.title, html);
+      showToast(
+        mode === 'shared-html'
+          ? '请在系统菜单选择「打印 → 储存为 PDF」'
+          : '已打开打印视图，可另存为 PDF'
+      );
+    } catch {
+      showToast('生成打印视图失败');
+    }
+  };
+
+  const handleExportZip = async () => {
+    try {
+      const zip = new JSZip();
+      state.docs.filter((d) => !d.deletedAt).forEach((d) => {
+        zip.file(`${d.title}.${d.format}`, d.content);
+      });
+      const blob = await zip.generateAsync({ type: 'blob' });
+      const mode = await exportBinaryBlob('markdown-pro-vault.zip', blob);
+      showToast(mode === 'shared' ? '已调起系统分享保存 ZIP' : '已打包导出全部文档 ZIP');
+    } catch {
+      showToast('打包导出失败');
+    }
+  };
+
+  return (
+    <div className="mp-app-viewport">
+      <div className="mp-nav-bar">
+        <div className="mp-nav-side"><button type="button" className="mp-icon-btn" onClick={pop}><ChevronLeft size={22} /></button></div>
+        <div className="mp-nav-title">导出文档</div>
+        <div className="mp-nav-side right" />
+      </div>
+      <div className="mp-scroll no-tabs" style={{ paddingTop: 14 }}>
+        <div className="mp-info-banner">
+          <span>当前文档：<strong>{doc.title}</strong> · 导出将自动应用主题「{activeTheme.displayName}」。</span>
+        </div>
+
+        <div className="mp-card-list">
+          <button type="button" className="mp-row-card" onClick={handleExportMd}>
+            <span className="mp-row-icon-box" style={{ background: '#edf2ff', color: '#4f6ef7' }}><FileText size={20} /></span>
+            <div className="mp-row-main"><div className="mp-row-title">导出 Markdown (.md)</div><div className="mp-row-sub">保留完整源码与 YAML 信息</div></div>
+            <Download size={17} color="var(--mp-text-tertiary)" />
+          </button>
+
+          <button type="button" className="mp-row-card" onClick={handleExportHtml}>
+            <span className="mp-row-icon-box" style={{ background: '#f0eaff', color: '#7c5df7' }}><FileCode2 size={20} /></span>
+            <div className="mp-row-main"><div className="mp-row-title">导出 HTML 网页</div><div className="mp-row-sub">内嵌当前主题样式，离线即开</div></div>
+            <Download size={17} color="var(--mp-text-tertiary)" />
+          </button>
+
+          <button type="button" className="mp-row-card" onClick={handleExportPdf}>
+            <span className="mp-row-icon-box" style={{ background: '#fff1f2', color: '#e11d48' }}><Printer size={20} /></span>
+            <div className="mp-row-main"><div className="mp-row-title">导出 PDF（打印视图）</div><div className="mp-row-sub">支持 A4 纸张、页边距与当前主题</div></div>
+            <Download size={17} color="var(--mp-text-tertiary)" />
+          </button>
+
+          <button type="button" className="mp-row-card" onClick={handleExportTxt}>
+            <span className="mp-row-icon-box" style={{ background: '#f1f5f9', color: '#475569' }}><FileText size={20} /></span>
+            <div className="mp-row-main"><div className="mp-row-title">导出纯文本 (.txt)</div><div className="mp-row-sub">移除排版标记便于分发</div></div>
+            <Download size={17} color="var(--mp-text-tertiary)" />
+          </button>
+
+          <button type="button" className="mp-row-card" onClick={handleExportZip}>
+            <span className="mp-row-icon-box" style={{ background: '#ecfdf5', color: '#059669' }}><Archive size={20} /></span>
+            <div className="mp-row-main"><div className="mp-row-title">打包导出全部文档 (.zip)</div><div className="mp-row-sub">包含知识库内全部未删除文档</div></div>
+            <Download size={17} color="var(--mp-text-tertiary)" />
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

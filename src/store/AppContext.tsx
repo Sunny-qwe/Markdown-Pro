@@ -1,5 +1,9 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
 import {
+  AIConversationMessage,
+  AIPromptTemplate,
+  AIProviderConfig,
+  AIUsageRecord,
   AnnotationItem,
   AppSettings,
   AppStateData,
@@ -33,6 +37,7 @@ import {
   renderDailyNoteTemplate,
   rewriteWikiLinksForRename,
 } from '../engine/pkmEngine';
+import { deleteProviderApiKey } from '../engine/aiEngine';
 import { loadAppState, resetAppState, saveAppState } from '../store/storage';
 import { countWords, uid } from '../utils/format';
 import {
@@ -123,6 +128,16 @@ interface AppContextValue {
   mergeTagsGlobal: (fromTag: string, toTag: string) => number;
   deleteTagGlobal: (tag: string) => void;
   emptyTrash: () => void;
+  // V6.0 AI Actions
+  addAIProvider: (cfg: Omit<AIProviderConfig, 'id' | 'createdAt' | 'updatedAt'>) => AIProviderConfig;
+  updateAIProvider: (id: string, patch: Partial<AIProviderConfig>) => void;
+  deleteAIProvider: (id: string, removeKey?: boolean) => void;
+  addAIMessage: (msg: Omit<AIConversationMessage, 'id' | 'createdAt'>) => void;
+  clearAIMessages: () => void;
+  addAIUsageLog: (rec: Omit<AIUsageRecord, 'id' | 'timestamp'>) => void;
+  clearAIUsageLogs: () => void;
+  addAIPromptTemplate: (tpl: Omit<AIPromptTemplate, 'id' | 'isBuiltin'>) => void;
+  deleteAIPromptTemplate: (id: string) => void;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -1016,6 +1031,97 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast('回收站已清空');
   }, [showToast]);
 
+  // ---- V6.0 AI Implementations ----
+  const addAIProvider = useCallback(
+    (cfg: Omit<AIProviderConfig, 'id' | 'createdAt' | 'updatedAt'>): AIProviderConfig => {
+      const now = Date.now();
+      const item: AIProviderConfig = { ...cfg, id: uid('aip'), createdAt: now, updatedAt: now };
+      setState((prev) => ({
+        ...prev,
+        aiProviders: [...prev.aiProviders, item],
+        settings: {
+          ...prev.settings,
+          activeAIProviderId: prev.settings.activeAIProviderId || item.id,
+        },
+      }));
+      showToast(`已添加服务商「${item.name}」`);
+      return item;
+    },
+    [showToast]
+  );
+
+  const updateAIProvider = useCallback((id: string, patch: Partial<AIProviderConfig>) => {
+    setState((prev) => ({
+      ...prev,
+      aiProviders: prev.aiProviders.map((p) =>
+        p.id === id ? { ...p, ...patch, updatedAt: Date.now() } : p
+      ),
+    }));
+  }, []);
+
+  const deleteAIProvider = useCallback((id: string, removeKey = true) => {
+    if (removeKey) deleteProviderApiKey(id);
+    setState((prev) => {
+      const remaining = prev.aiProviders.filter((p) => p.id !== id);
+      return {
+        ...prev,
+        aiProviders: remaining,
+        settings: {
+          ...prev.settings,
+          activeAIProviderId:
+            prev.settings.activeAIProviderId === id ? remaining[0]?.id || null : prev.settings.activeAIProviderId,
+        },
+      };
+    });
+    showToast('已删除服务商配置');
+  }, [showToast]);
+
+  const addAIMessage = useCallback((msg: Omit<AIConversationMessage, 'id' | 'createdAt'>) => {
+    setState((prev) => {
+      if (!prev.settings.saveAIConversations) return prev;
+      return {
+        ...prev,
+        aiMessages: [...prev.aiMessages.slice(-79), { ...msg, id: uid('aimsg'), createdAt: Date.now() }],
+      };
+    });
+  }, []);
+
+  const clearAIMessages = useCallback(() => {
+    setState((prev) => ({ ...prev, aiMessages: [] }));
+    showToast('已清空 AI 对话历史');
+  }, [showToast]);
+
+  const addAIUsageLog = useCallback((rec: Omit<AIUsageRecord, 'id' | 'timestamp'>) => {
+    setState((prev) => {
+      if (!prev.settings.saveAIUsageLogs) return prev;
+      return {
+        ...prev,
+        aiUsageLogs: [{ ...rec, id: uid('aiu'), timestamp: Date.now() }, ...prev.aiUsageLogs.slice(0, 99)],
+      };
+    });
+  }, []);
+
+  const clearAIUsageLogs = useCallback(() => {
+    setState((prev) => ({ ...prev, aiUsageLogs: [] }));
+    showToast('已清空 AI 请求记录');
+  }, [showToast]);
+
+  const addAIPromptTemplate = useCallback((tpl: Omit<AIPromptTemplate, 'id' | 'isBuiltin'>) => {
+    setState((prev) => ({
+      ...prev,
+      aiPromptTemplates: [{ ...tpl, id: uid('aitpl'), isBuiltin: false }, ...prev.aiPromptTemplates],
+    }));
+    showToast('已保存提示词模板');
+  }, [showToast]);
+
+  const deleteAIPromptTemplate = useCallback((id: string) => {
+    setState((prev) => ({
+      ...prev,
+      aiPromptTemplates: prev.aiPromptTemplates.filter((t) => t.id !== id),
+    }));
+    showToast('已删除提示词模板');
+  }, [showToast]);
+
   const jumpToOverviewScreen = useCallback((key: string) => {
     setShowNewSheet(false);
     updateSettings({ viewMode: 'iphone' });
@@ -1171,6 +1277,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     mergeTagsGlobal,
     deleteTagGlobal,
     emptyTrash,
+    addAIProvider,
+    updateAIProvider,
+    deleteAIProvider,
+    addAIMessage,
+    clearAIMessages,
+    addAIUsageLog,
+    clearAIUsageLogs,
+    addAIPromptTemplate,
+    deleteAIPromptTemplate,
   };
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

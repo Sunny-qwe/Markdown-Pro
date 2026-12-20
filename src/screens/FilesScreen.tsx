@@ -134,9 +134,10 @@ export const FilesScreen: React.FC = () => {
           </button>
         </div>
 
-        {/* Quick V3.0 / V5.0 Tools Strip */}
+        {/* Quick V3.0 / V5.0 / V6.0 Tools Strip */}
         <div className="mp-pills" style={{ marginBottom: 16 }}>
-          <button type="button" className="mp-pill active" onClick={() => push('daily-notes')}>每日笔记</button>
+          <button type="button" className="mp-pill active" onClick={() => push('ai-hub')}>AI 助手</button>
+          <button type="button" className="mp-pill" onClick={() => push('daily-notes')}>每日笔记</button>
           <button type="button" className="mp-pill" onClick={() => push('import-center')}>导入中心</button>
           <button type="button" className="mp-pill" onClick={() => push('tasks')}>全局任务</button>
           <button type="button" className="mp-pill" onClick={() => push('attachments')}>附件中心</button>

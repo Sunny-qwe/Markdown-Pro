@@ -144,6 +144,17 @@ export const VaultsScreen: React.FC = () => {
           <h3>知识连接</h3>
         </div>
         <div className="mp-card-list">
+          <button type="button" className="mp-row-card" onClick={() => push('ai-hub')}>
+            <span className="mp-row-icon-box" style={{ background: '#f0eaff', color: '#7c5df7' }}>
+              <Sparkles size={20} />
+            </span>
+            <div className="mp-row-main">
+              <div className="mp-row-title">AI 知识库问答（RAG）</div>
+              <div className="mp-row-sub">本地检索召回片段 · 带原文引用跳转</div>
+            </div>
+            <ChevronRight size={17} className="mp-row-chevron" />
+          </button>
+
           <button type="button" className="mp-row-card" onClick={() => push('daily-notes')}>
             <span className="mp-row-icon-box" style={{ background: '#fff4e0', color: '#f59e0b' }}>
               <Calendar size={20} />

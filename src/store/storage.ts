@@ -24,6 +24,10 @@ export function loadAppState(): AppStateData {
       recentCommands: parsed.recentCommands || [],
       openTabs: parsed.openTabs || INITIAL_STATE.openTabs,
       dirtyDocIds: parsed.dirtyDocIds || [],
+      aiProviders: parsed.aiProviders || [],
+      aiPromptTemplates: parsed.aiPromptTemplates || INITIAL_STATE.aiPromptTemplates,
+      aiMessages: parsed.aiMessages || [],
+      aiUsageLogs: parsed.aiUsageLogs || [],
       settings: {
         ...INITIAL_STATE.settings,
         ...(parsed.settings || {}),

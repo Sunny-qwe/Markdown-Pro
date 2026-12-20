@@ -28,6 +28,7 @@ export const SettingsScreen: React.FC = () => {
   const totalWords = state.docs.filter((d) => !d.deletedAt).reduce((a, b) => a + b.wordCount, 0);
 
   const items = [
+    { key: 'ai-hub', title: 'AI 智能中心', sub: '服务商 · RAG 问答 · 隐私控制', icon: Cpu, color: '#7c5df7', bg: '#f0eaff' },
     { key: 'settings-sync', title: '账户与同步', sub: '本地文件 · WebDAV', icon: Cloud, color: '#3b82f6', bg: '#e8f1ff' },
     { key: 'settings-appearance', title: '外观与显示', sub: '主题 · 字体 · 模式', icon: Sun, color: '#f59e0b', bg: '#fff4e0' },
     { key: 'settings-editor', title: '编辑器设置', sub: '自动保存 · 快捷工具栏', icon: Sliders, color: '#7c5df7', bg: '#f0eaff' },

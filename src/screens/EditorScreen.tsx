@@ -39,10 +39,12 @@ import {
   X,
   ChevronUp,
   Save,
+  Sparkles,
 } from 'lucide-react';
 import { useApp } from '../store/AppContext';
 import { MarkdownPreview } from '../components/MarkdownPreview';
 import { CommandPaletteModal } from '../components/CommandPaletteModal';
+import { AIWritingSheet } from '../components/AIWritingSheet';
 import {
   extractOutline,
   highlightEditorMarkdown,
@@ -128,6 +130,9 @@ export const EditorScreen: React.FC = () => {
   const [wikiQuery, setWikiQuery] = useState('');
   const [missingWikiTarget, setMissingWikiTarget] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
+  const [showAIWriting, setShowAIWriting] = useState(false);
+  const [aiSelectedText, setAiSelectedText] = useState('');
+  const [aiSelectionRange, setAiSelectionRange] = useState<{ start: number; end: number }>({ start: 0, end: 0 });
 
   const backlinks = useMemo(() => (doc ? computeBacklinks(doc, state.docs) : []), [doc, state.docs]);
   const relatedRecs = useMemo(
@@ -1064,6 +1069,21 @@ export const EditorScreen: React.FC = () => {
           <div className="mp-sheet" onClick={(e) => e.stopPropagation()}>
             <div className="mp-sheet-handle" />
             <h3 className="mp-sheet-title">编辑器操作</h3>
+            <button
+              type="button"
+              className="mp-sheet-option"
+              onClick={() => {
+                const el = textareaRef.current;
+                const start = el?.selectionStart || 0;
+                const end = el?.selectionEnd || 0;
+                setAiSelectionRange({ start, end });
+                setAiSelectedText(end > start ? content.slice(start, end) : '');
+                setShowMoreSheet(false);
+                setShowAIWriting(true);
+              }}
+            >
+              <Sparkles size={18} color="#7c5df7" /> AI 写作工具箱（润色/总结/翻译）
+            </button>
             <button type="button" className="mp-sheet-option" onClick={() => { setShowMoreSheet(false); setShowBacklinksSheet(true); }}>
               <Link2 size={18} color="#7c5df7" /> 反向引用 ({backlinks.length}) 与相关推荐
             </button>
@@ -1159,6 +1179,21 @@ export const EditorScreen: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* V6.0 AI Writing Toolbox Sheet */}
+      <AIWritingSheet
+        open={showAIWriting}
+        onClose={() => setShowAIWriting(false)}
+        selectedText={aiSelectedText}
+        fullDocText={content}
+        docTitle={doc.title}
+        onReplaceSelection={(text) => {
+          const { start, end } = aiSelectionRange;
+          applyContentChange(content.slice(0, start) + text + content.slice(end));
+        }}
+        onInsertAtCursor={(text) => insertSnippet(text)}
+        onAppendEnd={(text) => applyContentChange(`${content.trimEnd()}\n\n${text}\n`)}
+      />
 
       {/* Command Palette */}
       <CommandPaletteModal

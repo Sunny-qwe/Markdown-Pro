@@ -8,6 +8,7 @@ import {
   VaultItem,
 } from '../types';
 import { BUILTIN_THEMES } from './themes';
+import { BUILTIN_PROMPT_TEMPLATES } from '../engine/aiEngine';
 import { countWords } from '../utils/format';
 
 const now = Date.now();
@@ -538,6 +539,10 @@ export const INITIAL_STATE: AppStateData = {
   recentCommands: [],
   openTabs: ['doc-guide', 'doc-theme-guide'],
   dirtyDocIds: [],
+  aiProviders: [],
+  aiPromptTemplates: BUILTIN_PROMPT_TEMPLATES,
+  aiMessages: [],
+  aiUsageLogs: [],
   settings: {
     appearance: 'light',
     activeThemeId: 'theme-default',
@@ -591,6 +596,13 @@ export const INITIAL_STATE: AppStateData = {
     appLockEnabled: false,
     dailyNoteTemplate: '---\ntitle: {{date}} 每日笔记\ntags:\n  - 每日笔记\ndate: {{date}}\n---\n\n# {{date}} {{weekday}}\n\n## 今日重点\n- [ ] \n\n## 记录与灵感\n\n## 今日复盘\n',
     enableRecommendations: true,
+    allowRemoteAI: false,
+    allowSendFullDoc: false,
+    allowSendRagChunks: true,
+    allowSendSelection: true,
+    saveAIConversations: true,
+    saveAIUsageLogs: true,
+    activeAIProviderId: null,
     syncProvider: 'icloud',
     webdavUrl: '',
     webdavUser: '',

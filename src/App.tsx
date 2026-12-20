@@ -37,6 +37,7 @@ import {
   StorageManagerScreen,
 } from './screens/AdvancedScreens';
 import { DailyNotesScreen } from './screens/DailyNotesScreen';
+import { AIScreen } from './screens/AIScreen';
 
 const ROOT_TAB_ROUTES = new Set(['files', 'favorites', 'vaults', 'search', 'settings']);
 
@@ -79,6 +80,8 @@ const AppContent: React.FC = () => {
         return <StorageManagerScreen />;
       case 'daily-notes':
         return <DailyNotesScreen />;
+      case 'ai-hub':
+        return <AIScreen />;
       case 'editor':
         return <EditorScreen />;
       case 'favorites':

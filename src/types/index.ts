@@ -12,6 +12,7 @@ export type RouteName =
   | 'quick-phrases'
   | 'storage-manager'
   | 'daily-notes'
+  | 'ai-hub'
   | 'annotations'
   | 'editor'
   | 'favorites'
@@ -309,6 +310,14 @@ export interface AppSettings {
   // V5.0 PKM Settings
   dailyNoteTemplate: string;
   enableRecommendations: boolean;
+  // V6.0 AI Privacy & Controls
+  allowRemoteAI: boolean;
+  allowSendFullDoc: boolean;
+  allowSendRagChunks: boolean;
+  allowSendSelection: boolean;
+  saveAIConversations: boolean;
+  saveAIUsageLogs: boolean;
+  activeAIProviderId: string | null;
   syncProvider: 'local' | 'icloud' | 'webdav';
   webdavUrl: string;
   webdavUser: string;
@@ -325,6 +334,52 @@ export interface AppSettings {
   viewMode: ViewMode;
   filesViewLayout: 'list' | 'grid';
   showKeyboardHint: boolean;
+}
+
+export interface AIProviderConfig {
+  id: string;
+  name: string;
+  vendor: string;
+  baseUrl: string;
+  protocol: 'openai-compatible';
+  defaultModel: string;
+  models: string[];
+  timeoutSec: number;
+  maxTokens?: number;
+  enabled: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface AIPromptTemplate {
+  id: string;
+  name: string;
+  category: string;
+  prompt: string;
+  favorite: boolean;
+  isBuiltin: boolean;
+}
+
+export interface AIConversationMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  sources?: Array<{ docId: string; docTitle: string; heading: string; snippet: string }>;
+  createdAt: number;
+}
+
+export interface AIUsageRecord {
+  id: string;
+  timestamp: number;
+  providerName: string;
+  model: string;
+  feature: string;
+  durationMs: number;
+  promptTokens?: number;
+  completionTokens?: number;
+  totalTokens?: number;
+  status: 'success' | 'error' | 'cancelled';
+  errorMessage?: string;
 }
 
 export interface AppStateData {
@@ -348,6 +403,12 @@ export interface AppStateData {
   savedSearches: SavedSearchItem[];
   recentCommands: string[];
   // V4.0 Multi-tab persistence
+  // V5.0/V4.0 Multi-tab persistence
   openTabs: string[];
   dirtyDocIds: string[];
+  // V6.0 AI State (NO API Keys ever stored here!)
+  aiProviders: AIProviderConfig[];
+  aiPromptTemplates: AIPromptTemplate[];
+  aiMessages: AIConversationMessage[];
+  aiUsageLogs: AIUsageRecord[];
 }

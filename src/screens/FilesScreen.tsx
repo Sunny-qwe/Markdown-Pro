@@ -17,6 +17,8 @@ import {
 } from 'lucide-react';
 import { useApp } from '../store/AppContext';
 import { formatBytes, formatRelativeTime } from '../utils/format';
+import { computeContentHash } from '../engine/syncEngine';
+import { DocRowCard } from '../components/DocRowCard';
 
 const FOLDER_STYLE_MAP: Record<string, { bg: string; color: string }> = {
   blue: { bg: '#3b82f6', color: '#fff' },
@@ -28,12 +30,22 @@ const FOLDER_STYLE_MAP: Record<string, { bg: string; color: string }> = {
 };
 
 export const FilesScreen: React.FC = () => {
-  const { state, openDoc, push, switchTab, updateSettings } = useApp();
+  const { state, openDoc, push, switchTab, updateSettings, deduplicateIdenticalDocs } = useApp();
   const [filterText, setFilterText] = useState('');
 
   const activeDocs = useMemo(() => state.docs.filter((d) => !d.deletedAt), [state.docs]);
   const deletedDocs = useMemo(() => state.docs.filter((d) => d.deletedAt), [state.docs]);
   const starredCount = useMemo(() => activeDocs.filter((d) => d.starred).length, [activeDocs]);
+  const duplicateCount = useMemo(() => {
+    const seen = new Set<string>();
+    let dups = 0;
+    for (const d of activeDocs) {
+      const h = computeContentHash(d.content);
+      if (seen.has(h)) dups += 1;
+      else seen.add(h);
+    }
+    return dups;
+  }, [activeDocs]);
   const layout = state.settings.filesViewLayout;
 
   const filteredDocs = useMemo(() => {
@@ -184,28 +196,41 @@ export const FilesScreen: React.FC = () => {
           </button>
         </div>
 
-        <div className={layout === 'grid' ? 'mp-card-grid-2' : 'mp-card-list'}>
-          {filteredDocs.slice(0, 5).map((doc) => (
+        {duplicateCount > 0 && (
+          <div className="mp-dup-banner">
+            <span>检测到 {duplicateCount} 篇内容完全重复的文档</span>
             <button
-              key={doc.id}
               type="button"
-              className={`mp-row-card ${layout === 'grid' ? 'grid-item' : ''}`}
-              onClick={() => openDoc(doc.id, 'edit')}
+              className="mp-dup-banner-btn"
+              onClick={() => deduplicateIdenticalDocs()}
             >
-              <span className="mp-row-icon-box" style={{ background: '#edf2ff', color: '#4f6ef7' }}>
-                <FileText size={20} />
-              </span>
-              <div className="mp-row-main">
-                <div className="mp-row-title">{doc.title}</div>
-                <div className="mp-row-sub">
-                  {formatRelativeTime(doc.openedAt)} · {formatBytes(doc.sizeBytes)}
-                </div>
-              </div>
-              {doc.starred && <Star size={15} fill="#f59e0b" color="#f59e0b" />}
-              {layout === 'list' && <ChevronRight size={17} className="mp-row-chevron" />}
+              一键清理到回收站
             </button>
+          </div>
+        )}
+
+        <div className={layout === 'grid' ? 'mp-card-grid-2' : 'mp-card-list'}>
+          {filteredDocs.slice(0, 8).map((doc) => (
+            <DocRowCard
+              key={doc.id}
+              doc={doc}
+              isGrid={layout === 'grid'}
+              subtitle={`${formatRelativeTime(doc.openedAt)} · ${formatBytes(doc.sizeBytes)}`}
+              onOpen={() => openDoc(doc.id, 'edit')}
+            />
           ))}
         </div>
+
+        {filteredDocs.length > 8 && (
+          <button
+            type="button"
+            className="mp-secondary-btn"
+            style={{ width: '100%', marginTop: 10 }}
+            onClick={() => push('all-files', { filter: 'recent-open' })}
+          >
+            查看全部 {filteredDocs.length} 篇文档
+          </button>
+        )}
       </div>
     </div>
   );
@@ -308,19 +333,12 @@ export const AllFilesScreen: React.FC<{ filter?: string }> = ({ filter = 'all' }
 
             <div className="mp-card-list">
               {docs.map((doc) => (
-                <button key={doc.id} type="button" className="mp-row-card" onClick={() => openDoc(doc.id)}>
-                  <span className="mp-row-icon-box" style={{ background: '#edf2ff', color: '#4f6ef7' }}>
-                    <FileText size={20} />
-                  </span>
-                  <div className="mp-row-main">
-                    <div className="mp-row-title">{doc.title}</div>
-                    <div className="mp-row-sub">
-                      {formatRelativeTime(doc[sortBy === 'openedAt' ? 'openedAt' : 'updatedAt'])} · {doc.wordCount} 字 · {formatBytes(doc.sizeBytes)}
-                    </div>
-                  </div>
-                  {doc.starred && <Star size={14} fill="#f59e0b" color="#f59e0b" />}
-                  <ChevronRight size={17} className="mp-row-chevron" />
-                </button>
+                <DocRowCard
+                  key={doc.id}
+                  doc={doc}
+                  subtitle={`${formatRelativeTime(doc[sortBy === 'openedAt' ? 'openedAt' : 'updatedAt'])} · ${doc.wordCount} 字 · ${formatBytes(doc.sizeBytes)}`}
+                  onOpen={() => openDoc(doc.id)}
+                />
               ))}
             </div>
           </>
@@ -378,18 +396,12 @@ export const FolderDetailScreen: React.FC<{ folderId: string }> = ({ folderId })
             </div>
           ) : (
             docs.map((doc) => (
-              <button key={doc.id} type="button" className="mp-row-card" onClick={() => openDoc(doc.id)}>
-                <span className="mp-row-icon-box" style={{ background: '#edf2ff', color: '#4f6ef7' }}>
-                  <FileText size={20} />
-                </span>
-                <div className="mp-row-main">
-                  <div className="mp-row-title">{doc.title}</div>
-                  <div className="mp-row-sub">
-                    {formatRelativeTime(doc.updatedAt)} · {formatBytes(doc.sizeBytes)}
-                  </div>
-                </div>
-                <ChevronRight size={17} className="mp-row-chevron" />
-              </button>
+              <DocRowCard
+                key={doc.id}
+                doc={doc}
+                subtitle={`${formatRelativeTime(doc.updatedAt)} · ${formatBytes(doc.sizeBytes)}`}
+                onOpen={() => openDoc(doc.id)}
+              />
             ))
           )}
         </div>

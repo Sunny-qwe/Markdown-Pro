@@ -325,3 +325,42 @@ export async function readIncomingFileUrl(
       : `无法读取文件「${filename}」`
   );
 }
+
+/**
+ * Safely delete a temporary imported copy ONLY if it lives strictly inside iOS Documents/Inbox/.
+ * Never touches user files or Open-in-Place URLs outside Inbox/.
+ */
+export async function cleanupInboxFileIfSafe(fileUrl: string): Promise<boolean> {
+  if (!Capacitor.isNativePlatform()) return false;
+  const candidates = [fileUrl];
+  try {
+    const decoded = decodeURI(fileUrl);
+    if (decoded !== fileUrl) candidates.push(decoded);
+  } catch {
+    // Ignore
+  }
+
+  for (const raw of candidates) {
+    const cleanPath = raw.split('#')[0].split('?')[0];
+    const marker = '/Documents/Inbox/';
+    const idx = cleanPath.indexOf(marker);
+    if (idx < 0) continue;
+    const rel = cleanPath.slice(idx + '/Documents/'.length);
+    if (!rel || !rel.startsWith('Inbox/') || rel.includes('..')) continue;
+    try {
+      await Filesystem.deleteFile({ path: rel, directory: Directory.Documents });
+      return true;
+    } catch {
+      try {
+        const decodedRel = decodeURIComponent(rel);
+        if (decodedRel !== rel && decodedRel.startsWith('Inbox/') && !decodedRel.includes('..')) {
+          await Filesystem.deleteFile({ path: decodedRel, directory: Directory.Documents });
+          return true;
+        }
+      } catch {
+        // Best-effort cleanup
+      }
+    }
+  }
+  return false;
+}

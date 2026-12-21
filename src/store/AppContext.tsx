@@ -66,6 +66,7 @@ import {
 import { loadAppState, resetAppState, saveAppState } from '../store/storage';
 import { countWords, uid } from '../utils/format';
 import {
+  cleanupInboxFileIfSafe,
   initNativeEnvironment,
   readIncomingFileUrl,
   syncAllDocsToNativeDocuments,
@@ -167,6 +168,7 @@ interface AppContextValue {
   captureToInbox: (opts: { text?: string; url?: string; title?: string; source?: string }) => DocumentItem;
   handleDeepLinkUrl: (rawUrl: string) => boolean;
   importIncomingFileUrl: (fileUrl: string) => Promise<boolean>;
+  deduplicateIdenticalDocs: () => number;
   addAutomationRule: (rule: Omit<AutomationRule, 'id' | 'createdAt'>) => void;
   updateAutomationRule: (id: string, patch: Partial<AutomationRule>) => void;
   deleteAutomationRule: (id: string) => void;
@@ -345,8 +347,58 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setState((prev) => ({
       ...prev,
       docs: prev.docs.map((d) => (d.id === id ? { ...d, deletedAt: Date.now() } : d)),
+      openTabs: prev.openTabs.filter((tid) => tid !== id),
+      dirtyDocIds: prev.dirtyDocIds.filter((did) => did !== id),
     }));
+    setActiveDocId((cur) => {
+      if (cur !== id) return cur;
+      const fallback = stateRef.current.docs.find((d) => d.id !== id && !d.deletedAt);
+      return fallback?.id || '';
+    });
     showToast('已移入回收站');
+  }, [showToast]);
+
+  const deduplicateIdenticalDocs = useCallback((): number => {
+    const active = stateRef.current.docs.filter((d) => !d.deletedAt);
+    const groups = new Map<string, DocumentItem[]>();
+    for (const doc of active) {
+      const hash = computeContentHash(doc.content);
+      const list = groups.get(hash) || [];
+      list.push(doc);
+      groups.set(hash, list);
+    }
+
+    const toTrashIds = new Set<string>();
+    const hasDupSuffix = (title: string) => /(-\d+|\s*\(\d+\))$/.test(title.trim());
+    for (const group of groups.values()) {
+      if (group.length <= 1) continue;
+      // Keep the cleanest title first (no -2 / (2) suffix), then starred, then earliest created
+      const sorted = [...group].sort((a, b) => {
+        const sa = hasDupSuffix(a.title) ? 1 : 0;
+        const sb = hasDupSuffix(b.title) ? 1 : 0;
+        if (sa !== sb) return sa - sb;
+        if (a.starred !== b.starred) return a.starred ? -1 : 1;
+        return a.createdAt - b.createdAt;
+      });
+      for (let i = 1; i < sorted.length; i += 1) {
+        toTrashIds.add(sorted[i].id);
+      }
+    }
+
+    if (toTrashIds.size === 0) {
+      showToast('没有检测到内容完全重复的文档');
+      return 0;
+    }
+
+    const now = Date.now();
+    setState((prev) => ({
+      ...prev,
+      docs: prev.docs.map((d) => (toTrashIds.has(d.id) ? { ...d, deletedAt: now } : d)),
+      openTabs: prev.openTabs.filter((tid) => !toTrashIds.has(tid)),
+      dirtyDocIds: prev.dirtyDocIds.filter((did) => !toTrashIds.has(did)),
+    }));
+    showToast(`已将 ${toTrashIds.size} 篇重复文档移入回收站`);
+    return toTrashIds.size;
   }, [showToast]);
 
   const restoreDoc = useCallback((id: string) => {
@@ -1512,6 +1564,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           const content = isHtml ? htmlToMarkdown(rawText) : rawText;
           const format: DocumentItem['format'] = ext === 'txt' ? 'txt' : 'md';
           const currentState = stateRef.current;
+
+          // Deduplicate: if an active document with IDENTICAL content already exists,
+          // open it instead of creating -2 (2) / (3) / (4) duplicates!
+          const incomingHash = computeContentHash(content);
+          const existingSameContent = currentState.docs.find(
+            (d) => !d.deletedAt && computeContentHash(d.content) === incomingHash
+          );
+          if (existingSameContent) {
+            void cleanupInboxFileIfSafe(fileUrl);
+            setState((prev) => ({
+              ...prev,
+              docs: prev.docs.map((d) =>
+                d.id === existingSameContent.id ? { ...d, openedAt: Date.now() } : d
+              ),
+            }));
+            setActiveTab('files');
+            setActiveDocId(existingSameContent.id);
+            setEditorMode('preview');
+            setStack([{ name: 'files' }, { name: 'editor', params: { docId: existingSameContent.id } }]);
+            showToast(`已打开现有文档「${existingSameContent.title}」（未重复导入）`);
+            return true;
+          }
+
           const existingTitles = new Set(
             currentState.docs.filter((d) => !d.deletedAt).map((d) => d.title.toLowerCase())
           );
@@ -1545,6 +1620,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             automationTasks: [task, ...prev.automationTasks.slice(0, 79)],
           }));
           void writeDocToNativeDocuments(doc.title, doc.format, doc.content);
+          void cleanupInboxFileIfSafe(fileUrl);
           setActiveTab('files');
           setActiveDocId(doc.id);
           setEditorMode('preview');
@@ -1564,6 +1640,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             currentState.activeVaultId || 'vault-life',
             currentState.settings.defaultFolderId
           );
+          void cleanupInboxFileIfSafe(fileUrl);
           const task = buildTaskRecord(
             `外部文件导入：${filename}`,
             '系统打开',
@@ -1842,6 +1919,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     captureToInbox,
     handleDeepLinkUrl,
     importIncomingFileUrl,
+    deduplicateIdenticalDocs,
     addAutomationRule,
     updateAutomationRule,
     deleteAutomationRule,

@@ -10,9 +10,59 @@ export const isNativeIOS = (): boolean =>
 export const isNativePlatform = (): boolean => Capacitor.isNativePlatform();
 
 /**
+ * Track live iOS/Web keyboard height into CSS variables (--mp-kb-height, data-kb-open)
+ * so fixed bottom sheets and modals always stay cleanly above the soft keyboard.
+ */
+let kbTrackerInstalled = false;
+function installKeyboardHeightTracker(): void {
+  if (kbTrackerInstalled || typeof window === 'undefined') return;
+  kbTrackerInstalled = true;
+
+  let nativeKbHeight = 0;
+
+  const applyKbHeight = () => {
+    const root = document.documentElement;
+    const vv = window.visualViewport;
+    const vvInset = vv ? Math.max(0, Math.round(window.innerHeight - (vv.height + vv.offsetTop))) : 0;
+    const bodyHeight = document.body?.clientHeight || window.innerHeight;
+    const bodyShrank = window.innerHeight - bodyHeight > 60;
+    // Avoid double-shifting if KeyboardResize.Body already shrank the viewport
+    const effective = vvInset > 40 ? vvInset : nativeKbHeight > 0 && !bodyShrank ? nativeKbHeight : 0;
+    root.style.setProperty('--mp-kb-height', `${effective}px`);
+    root.setAttribute('data-kb-open', effective > 40 || nativeKbHeight > 40 ? 'true' : 'false');
+  };
+
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', applyKbHeight);
+    window.visualViewport.addEventListener('scroll', applyKbHeight);
+  }
+  window.addEventListener('resize', applyKbHeight);
+
+  if (Capacitor.isNativePlatform()) {
+    void Keyboard.addListener('keyboardWillShow', (info) => {
+      nativeKbHeight = Math.max(0, Math.round(info.keyboardHeight || 0));
+      applyKbHeight();
+    }).catch(() => {});
+    void Keyboard.addListener('keyboardDidShow', (info) => {
+      nativeKbHeight = Math.max(0, Math.round(info.keyboardHeight || 0));
+      applyKbHeight();
+    }).catch(() => {});
+    void Keyboard.addListener('keyboardWillHide', () => {
+      nativeKbHeight = 0;
+      applyKbHeight();
+    }).catch(() => {});
+    void Keyboard.addListener('keyboardDidHide', () => {
+      nativeKbHeight = 0;
+      applyKbHeight();
+    }).catch(() => {});
+  }
+}
+
+/**
  * Initialize iOS native chrome (StatusBar, Keyboard resize behavior).
  */
 export async function initNativeEnvironment(dark: boolean): Promise<void> {
+  installKeyboardHeightTracker();
   if (!Capacitor.isNativePlatform()) return;
   try {
     await StatusBar.setOverlaysWebView({ overlay: true });

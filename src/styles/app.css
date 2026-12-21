@@ -479,16 +479,24 @@
 
 /* ---- Bottom Sheet Modal ---- */
 .mp-sheet-backdrop {
-  position: absolute;
+  position: fixed;
   inset: 0;
   background: rgba(18, 22, 42, 0.36);
   backdrop-filter: blur(3px);
   -webkit-backdrop-filter: blur(3px);
-  z-index: 40;
+  z-index: 900;
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
+  padding-bottom: var(--mp-kb-height, 0px);
+  transition: padding-bottom 0.22s cubic-bezier(0.22, 1, 0.36, 1);
   animation: mpFadeIn 0.2s ease;
+}
+
+.mp-sheet-backdrop.dialog-top {
+  justify-content: flex-start;
+  align-items: center;
+  padding: calc(env(safe-area-inset-top) + 76px) 18px max(18px, var(--mp-kb-height, 0px));
 }
 
 .mp-sheet {
@@ -499,6 +507,18 @@
   animation: mpSlideUp 0.25s var(--mp-ease);
   max-height: 86%;
   overflow-y: auto;
+}
+
+:root[data-kb-open="true"] .mp-sheet {
+  padding-bottom: 14px;
+}
+
+.mp-sheet.dialog-card {
+  width: 100%;
+  max-width: 420px;
+  border-radius: 22px;
+  padding: 18px 18px 16px;
+  box-shadow: 0 18px 48px rgba(18, 22, 42, 0.26);
 }
 
 .mp-sheet-handle {
@@ -1244,9 +1264,9 @@
   border-radius: 999px;
   background: rgba(24, 28, 50, 0.92);
   color: #fff;
+  z-index: 1000;
   font-size: 12.5px;
   font-weight: 600;
-  z-index: 120;
   white-space: nowrap;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
   animation: mpFadeIn 0.2s ease;
@@ -1257,7 +1277,7 @@
   position: fixed;
   inset: 0;
   background: rgba(8, 10, 20, 0.88);
-  z-index: 200;
+  z-index: 950;
   display: flex;
   align-items: center;
   justify-content: center;

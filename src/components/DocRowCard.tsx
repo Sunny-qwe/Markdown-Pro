@@ -1,4 +1,5 @@
 import React, { useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   FileText,
   Star,
@@ -216,97 +217,105 @@ export const DocRowCard: React.FC<DocRowCardProps> = ({ doc, subtitle, isGrid = 
         </div>
       )}
 
-      {showSheet && (
-        <div className="mp-sheet-backdrop" onClick={() => setShowSheet(false)}>
-          <div className="mp-sheet" onClick={(e) => e.stopPropagation()}>
-            <div className="mp-sheet-handle" />
-            <h3 className="mp-sheet-title" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {sheetMode === 'rename' ? '重命名文档' : sheetMode === 'move' ? '移动到文件夹' : doc.title}
-            </h3>
+      {showSheet &&
+        createPortal(
+          <div
+            className={`mp-sheet-backdrop ${sheetMode === 'rename' ? 'dialog-top' : ''}`}
+            onClick={() => setShowSheet(false)}
+          >
+            <div
+              className={`mp-sheet ${sheetMode === 'rename' ? 'dialog-card' : ''}`}
+              onClick={(e) => e.stopPropagation()}
+            >
+              {sheetMode !== 'rename' && <div className="mp-sheet-handle" />}
+              <h3 className="mp-sheet-title" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {sheetMode === 'rename' ? '重命名文档' : sheetMode === 'move' ? '移动到文件夹' : doc.title}
+              </h3>
 
-            {sheetMode === 'actions' && (
-              <>
-                <button type="button" className="mp-sheet-option" onClick={() => { setShowSheet(false); openDoc(doc.id, 'preview'); }}>
-                  <Eye size={18} color="#4f6ef7" /> 预览模式打开
-                </button>
-                <button type="button" className="mp-sheet-option" onClick={() => { setShowSheet(false); openDoc(doc.id, 'edit'); }}>
-                  <Edit3 size={18} color="#7c5df7" /> 编辑模式打开
-                </button>
-                <button type="button" className="mp-sheet-option" onClick={toggleStar}>
-                  <Star size={18} color="#f59e0b" fill={doc.starred ? '#f59e0b' : 'none'} />
-                  {doc.starred ? '取消收藏' : '加入收藏'}
-                </button>
-                <button type="button" className="mp-sheet-option" onClick={() => { setRenameDraft(doc.title); setSheetMode('rename'); }}>
-                  <Pencil size={18} color="#0ea5e9" /> 重命名（同步更新双链）
-                </button>
-                <button type="button" className="mp-sheet-option" onClick={() => setSheetMode('move')}>
-                  <FolderInput size={18} color="#10b981" /> 移动到文件夹
-                </button>
-                <button type="button" className="mp-sheet-option" onClick={() => { setShowSheet(false); push('export', { docId: doc.id }); }}>
-                  <Download size={18} color="#0284c7" /> 导出 / 分享（MD · PDF · DOCX）
-                </button>
-                <button type="button" className="mp-sheet-option" style={{ color: '#ef4444' }} onClick={trashDoc}>
-                  <Trash2 size={18} color="#ef4444" /> 移入回收站
-                </button>
-                <button type="button" className="mp-sheet-cancel" onClick={() => setShowSheet(false)}>取消</button>
-              </>
-            )}
+              {sheetMode === 'actions' && (
+                <>
+                  <button type="button" className="mp-sheet-option" onClick={() => { setShowSheet(false); openDoc(doc.id, 'preview'); }}>
+                    <Eye size={18} color="#4f6ef7" /> 预览模式打开
+                  </button>
+                  <button type="button" className="mp-sheet-option" onClick={() => { setShowSheet(false); openDoc(doc.id, 'edit'); }}>
+                    <Edit3 size={18} color="#7c5df7" /> 编辑模式打开
+                  </button>
+                  <button type="button" className="mp-sheet-option" onClick={toggleStar}>
+                    <Star size={18} color="#f59e0b" fill={doc.starred ? '#f59e0b' : 'none'} />
+                    {doc.starred ? '取消收藏' : '加入收藏'}
+                  </button>
+                  <button type="button" className="mp-sheet-option" onClick={() => { setRenameDraft(doc.title); setSheetMode('rename'); }}>
+                    <Pencil size={18} color="#0ea5e9" /> 重命名（同步更新双链）
+                  </button>
+                  <button type="button" className="mp-sheet-option" onClick={() => setSheetMode('move')}>
+                    <FolderInput size={18} color="#10b981" /> 移动到文件夹
+                  </button>
+                  <button type="button" className="mp-sheet-option" onClick={() => { setShowSheet(false); push('export', { docId: doc.id }); }}>
+                    <Download size={18} color="#0284c7" /> 导出 / 分享（MD · PDF · DOCX）
+                  </button>
+                  <button type="button" className="mp-sheet-option" style={{ color: '#ef4444' }} onClick={trashDoc}>
+                    <Trash2 size={18} color="#ef4444" /> 移入回收站
+                  </button>
+                  <button type="button" className="mp-sheet-cancel" onClick={() => setShowSheet(false)}>取消</button>
+                </>
+              )}
 
-            {sheetMode === 'rename' && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                <input
-                  type="text"
-                  autoFocus
-                  value={renameDraft}
-                  onChange={(e) => setRenameDraft(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === 'Enter') commitRename(); }}
-                  placeholder="输入新文档标题"
-                  style={{
-                    width: '100%',
-                    padding: '11px 12px',
-                    borderRadius: 12,
-                    border: '1px solid var(--mp-border)',
-                    background: 'var(--mp-bg)',
-                    color: 'var(--mp-text)',
-                    fontSize: 15,
-                  }}
-                />
-                <div style={{ display: 'flex', gap: 8 }}>
-                  <button type="button" className="mp-secondary-btn" style={{ flex: 1 }} onClick={() => setSheetMode('actions')}>
-                    <X size={15} /> 返回
-                  </button>
-                  <button type="button" className="mp-primary-btn" style={{ flex: 1 }} onClick={commitRename}>
-                    <Check size={15} /> 保存
-                  </button>
+              {sheetMode === 'rename' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  <input
+                    type="text"
+                    autoFocus
+                    value={renameDraft}
+                    onChange={(e) => setRenameDraft(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === 'Enter') commitRename(); }}
+                    placeholder="输入新文档标题"
+                    style={{
+                      width: '100%',
+                      padding: '12px 13px',
+                      borderRadius: 12,
+                      border: '1px solid var(--mp-border)',
+                      background: 'var(--mp-surface)',
+                      color: 'var(--mp-text)',
+                      fontSize: 15.5,
+                    }}
+                  />
+                  <div style={{ display: 'flex', gap: 10 }}>
+                    <button type="button" className="mp-secondary-btn" style={{ flex: 1, justifyContent: 'center', display: 'inline-flex', alignItems: 'center', gap: 4 }} onClick={() => setSheetMode('actions')}>
+                      <X size={15} /> 返回
+                    </button>
+                    <button type="button" className="mp-primary-btn" style={{ flex: 1, justifyContent: 'center', display: 'inline-flex', alignItems: 'center', gap: 4 }} onClick={commitRename}>
+                      <Check size={15} /> 保存
+                    </button>
+                  </div>
                 </div>
-              </div>
-            )}
+              )}
 
-            {sheetMode === 'move' && (
-              <>
-                <button
-                  type="button"
-                  className="mp-sheet-option"
-                  onClick={() => moveDocToFolder(null, '未分类')}
-                >
-                  未分类{doc.folderId === null ? '（当前）' : ''}
-                </button>
-                {state.folders.map((f) => (
+              {sheetMode === 'move' && (
+                <>
                   <button
-                    key={f.id}
                     type="button"
                     className="mp-sheet-option"
-                    onClick={() => moveDocToFolder(f.id, f.name)}
+                    onClick={() => moveDocToFolder(null, '未分类')}
                   >
-                    {f.name}{doc.folderId === f.id ? '（当前）' : ''}
+                    未分类{doc.folderId === null ? '（当前）' : ''}
                   </button>
-                ))}
-                <button type="button" className="mp-sheet-cancel" onClick={() => setSheetMode('actions')}>返回</button>
-              </>
-            )}
-          </div>
-        </div>
-      )}
+                  {state.folders.map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      className="mp-sheet-option"
+                      onClick={() => moveDocToFolder(f.id, f.name)}
+                    >
+                      {f.name}{doc.folderId === f.id ? '（当前）' : ''}
+                    </button>
+                  ))}
+                  <button type="button" className="mp-sheet-cancel" onClick={() => setSheetMode('actions')}>返回</button>
+                </>
+              )}
+            </div>
+          </div>,
+          document.body
+        )}
     </>
   );
 };

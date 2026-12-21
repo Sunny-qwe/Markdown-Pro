@@ -1015,8 +1015,9 @@ export const EditorScreen: React.FC = () => {
 
       {/* Title Dropdown Sheet */}
       {showTitleSheet && (
-        <div className="mp-sheet-backdrop dialog-top" onClick={() => setShowTitleSheet(false)}>
-          <div className="mp-sheet dialog-card" onClick={(e) => e.stopPropagation()}>
+        <div className="mp-sheet-backdrop" onClick={() => setShowTitleSheet(false)}>
+          <div className="mp-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="mp-sheet-handle" />
             <h3 className="mp-sheet-title">文档信息与安全重命名</h3>
             <label style={{ display: 'block', fontSize: 12, color: 'var(--mp-text-secondary)', marginBottom: 6 }}>重命名标题（自动同步其他文档的 [[引用]]）</label>
             <div style={{ display: 'flex', gap: 6, marginBottom: 12 }}>

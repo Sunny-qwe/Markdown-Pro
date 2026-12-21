@@ -511,6 +511,7 @@
 
 :root[data-kb-open="true"] .mp-sheet {
   padding-bottom: 14px;
+  border-radius: 22px 22px 0 0;
 }
 
 .mp-sheet.dialog-card {
@@ -1128,20 +1129,45 @@
 }
 
 .mp-secondary-btn {
-  padding: 9px 14px;
-  border-radius: 11px;
+  height: 42px;
+  padding: 0 14px;
+  border-radius: 12px;
   background: var(--mp-surface-muted);
   color: var(--mp-text);
-  font-size: 13px;
-  font-weight: 600;
+  font-size: 14px;
+  font-weight: 700;
+  border: 1px solid var(--mp-border);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
+  transition: background 0.14s ease, transform 0.12s ease;
 }
 
 .mp-secondary-btn:hover {
   background: var(--mp-border-strong);
+}
+
+.mp-primary-btn {
+  height: 42px;
+  padding: 0 14px;
+  border-radius: 12px;
+  background: var(--mp-gradient-btn);
+  color: #fff;
+  font-size: 14px;
+  font-weight: 700;
+  border: 1px solid transparent;
+  box-shadow: 0 4px 12px rgba(93, 130, 255, 0.3);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: opacity 0.14s ease, transform 0.12s ease;
+}
+
+.mp-primary-btn:active,
+.mp-secondary-btn:active {
+  transform: scale(0.97);
 }
 
 /* ---- Settings Controls ---- */

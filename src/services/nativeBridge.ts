@@ -18,16 +18,26 @@ function installKeyboardHeightTracker(): void {
   if (kbTrackerInstalled || typeof window === 'undefined') return;
   kbTrackerInstalled = true;
 
+  let lastWidth = window.innerWidth;
+  let baselineInnerHeight = window.innerHeight;
   let nativeKbHeight = 0;
 
   const applyKbHeight = () => {
     const root = document.documentElement;
+    // Reset baseline height if device rotated / resized horizontally
+    if (Math.abs(window.innerWidth - lastWidth) > 20) {
+      lastWidth = window.innerWidth;
+      baselineInnerHeight = window.innerHeight;
+    } else if (nativeKbHeight === 0 && window.innerHeight > baselineInnerHeight) {
+      baselineInnerHeight = window.innerHeight;
+    }
+
     const vv = window.visualViewport;
     const vvInset = vv ? Math.max(0, Math.round(window.innerHeight - (vv.height + vv.offsetTop))) : 0;
-    const bodyHeight = document.body?.clientHeight || window.innerHeight;
-    const bodyShrank = window.innerHeight - bodyHeight > 60;
-    // Avoid double-shifting if KeyboardResize.Body already shrank the viewport
-    const effective = vvInset > 40 ? vvInset : nativeKbHeight > 0 && !bodyShrank ? nativeKbHeight : 0;
+    const windowShrank = Math.max(0, baselineInnerHeight - window.innerHeight);
+    const nativeOffset = nativeKbHeight > 0 ? Math.max(0, nativeKbHeight - windowShrank) : 0;
+    const effective = Math.max(vvInset, nativeOffset);
+
     root.style.setProperty('--mp-kb-height', `${effective}px`);
     root.setAttribute('data-kb-open', effective > 40 || nativeKbHeight > 40 ? 'true' : 'false');
   };

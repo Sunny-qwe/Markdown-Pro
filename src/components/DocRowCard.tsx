@@ -220,14 +220,14 @@ export const DocRowCard: React.FC<DocRowCardProps> = ({ doc, subtitle, isGrid = 
       {showSheet &&
         createPortal(
           <div
-            className={`mp-sheet-backdrop ${sheetMode === 'rename' ? 'dialog-top' : ''}`}
+            className="mp-sheet-backdrop"
             onClick={() => setShowSheet(false)}
           >
             <div
-              className={`mp-sheet ${sheetMode === 'rename' ? 'dialog-card' : ''}`}
+              className="mp-sheet"
               onClick={(e) => e.stopPropagation()}
             >
-              {sheetMode !== 'rename' && <div className="mp-sheet-handle" />}
+              <div className="mp-sheet-handle" />
               <h3 className="mp-sheet-title" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                 {sheetMode === 'rename' ? '重命名文档' : sheetMode === 'move' ? '移动到文件夹' : doc.title}
               </h3>

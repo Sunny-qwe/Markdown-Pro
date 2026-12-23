@@ -27,6 +27,29 @@ function safeKatex(expr: string, displayMode: boolean): string {
   }
 }
 
+const SAFE_USER_HTML_TAGS = new Set([
+  'a', 'b', 'i', 'u', 's', 'em', 'strong', 'small', 'mark', 'del', 'ins', 'sub', 'sup', 'kbd', 'q', 'cite',
+  'abbr', 'br', 'hr', 'p', 'div', 'span', 'center', 'blockquote', 'pre', 'code', 'details', 'summary',
+  'img', 'figure', 'figcaption', 'table', 'thead', 'tbody', 'tfoot', 'tr', 'th', 'td', 'ul', 'ol', 'li',
+  'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
+]);
+
+/**
+ * Escape non-whitelisted raw HTML/XML/form tags written in Markdown prose
+ * (e.g. `<select>`, `<textarea>`, `<where>`, `<mapper>`, `<if>`, `<String>`),
+ * so they render as readable literal text instead of becoming DOM widgets or
+ * swallowing the rest of the document in preview!
+ */
+function renderSafeUserHtml(rawHtml: string): string {
+  if (!rawHtml.includes('<')) return rawHtml;
+  return rawHtml.replace(/<\/?\s*([a-zA-Z][a-zA-Z0-9:-]*)(\s[^<>]*)?\/?>/g, (full, tagName: string) => {
+    if (SAFE_USER_HTML_TAGS.has(tagName.toLowerCase())) {
+      return full;
+    }
+    return escapeHtml(full);
+  });
+}
+
 export function renderMarkdownToHtml(raw: string, opts: RenderOptions = {}): string {
   const {
     enableLatex = true,
@@ -38,6 +61,17 @@ export function renderMarkdownToHtml(raw: string, opts: RenderOptions = {}): str
 
   // Strip YAML front matter for display
   let source = raw.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '');
+
+  // Protect fenced code blocks and inline code spans before math / wiki-link transforms
+  // so SQL/MyBatis expressions like `${tableName}` or `[[arr]]` inside code are never mangled.
+  const protectedCode: string[] = [];
+  const protect = (match: string): string => {
+    const idx = protectedCode.length;
+    protectedCode.push(match);
+    return `MPCODEPROTECT_${idx}_END`;
+  };
+  source = source.replace(/(```[\s\S]*?```|~~~[\s\S]*?~~~)/g, protect);
+  source = source.replace(/(`[^`\n]+`)/g, protect);
 
   // Pre-extract block math $$...$$ and inline math $...$
   const mathBlocks: string[] = [];
@@ -62,12 +96,18 @@ export function renderMarkdownToHtml(raw: string, opts: RenderOptions = {}): str
     return `<a href="#" class="mp-wikilink" data-wikilink="${escapeHtml(cleanTarget)}">${escapeHtml(display)}</a>`;
   });
 
+  // Restore protected code blocks and inline code spans before marked parses the full document
+  source = source.replace(/MPCODEPROTECT_(\d+)_END/g, (_, i) => protectedCode[Number(i)] || '');
+
   let taskIndex = 0;
 
   const markedInstance = new Marked({
     gfm: true,
     breaks: true,
     renderer: {
+      html({ text }) {
+        return renderSafeUserHtml(text);
+      },
       code({ text, lang }) {
         const language = (lang || '').trim().toLowerCase();
         if (language === 'mermaid' && enableMermaid) {

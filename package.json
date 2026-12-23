@@ -1,7 +1,7 @@
 {
   "name": "markdown-pro",
   "private": true,
-  "version": "8.0.5",
+  "version": "8.0.6",
   "description": "Markdown Pro — 1:1 iOS Prototype Interactive Web/PWA App",
   "type": "module",
   "scripts": {
